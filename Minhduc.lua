@@ -1,5 +1,6 @@
 -- ============================================================
--- MINHDUC HUB V3.1 PRO X DEX EXPLORER (SOUND & MUSIC PLAYER)
+-- MINHDUC HUB V3.2 PRO X DEX EXPLORER
+-- Sửa padding viền trái | Ẩn màu khi bật RGB | Resize đứng im | Lưu cài đặt
 -- Pass mặc định: MINHDUCHUB
 -- ============================================================
 
@@ -11,12 +12,92 @@ local TweenService = game:GetService("TweenService")
 local CoreGui = game:GetService("CoreGui")
 local Lighting = game:GetService("Lighting")
 local Debris = game:GetService("Debris")
+local HttpService = game:GetService("HttpService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 
 -- ==========================================
+-- HỆ THỐNG LƯU CÀI ĐẶT (PERSISTENCE)
+-- ==========================================
+local SAVE_FILE = "MinhDucHub_Save.json"
+local canFileIO = (typeof(writefile) == "function") and (typeof(readfile) == "function") and (typeof(isfile) == "function")
+
+local SaveData = {
+    SaveEnabled = false,
+    SoundEnabled = true,
+    RGBEnabled = true,
+    ThemeName = "Emerald",
+    SpeedVal = 16,
+    JumpVal = 50,
+    FovVal = 90,
+    FreecamSpeedVal = 50,
+    FloatSpeedVal = 0.8,
+    MusicId = "",
+    MusicVolume = 0.5,
+    MusicLooped = true,
+    WinW = nil,
+    WinH = nil,
+    WinX = nil,
+    WinY = nil,
+}
+
+local function loadSavedData()
+    if not canFileIO then return false end
+    local ok, exists = pcall(isfile, SAVE_FILE)
+    if not ok or not exists then return false end
+    local okRead, raw = pcall(readfile, SAVE_FILE)
+    if not okRead or not raw or raw == "" then return false end
+    local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+    if okDec and type(decoded) == "table" and decoded.SaveEnabled == true then
+        for k, v in pairs(decoded) do
+            if SaveData[k] ~= nil or k == "WinW" or k == "WinH" or k == "WinX" or k == "WinY" then
+                SaveData[k] = v
+            end
+        end
+        return true
+    end
+    return false
+end
+
+local LoadedFromSave = loadSavedData()
+
+local function writeSaveFile()
+    if not canFileIO or not SaveData.SaveEnabled then return end
+    pcall(function()
+        writefile(SAVE_FILE, HttpService:JSONEncode(SaveData))
+    end)
+end
+
+local function deleteSaveFile()
+    if not canFileIO then return end
+    pcall(function()
+        if typeof(delfile) == "function" and isfile(SAVE_FILE) then
+            delfile(SAVE_FILE)
+        else
+            writefile(SAVE_FILE, "")
+        end
+    end)
+end
+
+-- ==========================================
 -- CẤU HÌNH THEME & ÂM THANH UI
 -- ==========================================
+local PresetThemes = {
+    {Name = "Emerald", C1 = Color3.fromRGB(0, 235, 155), C2 = Color3.fromRGB(0, 170, 255)},
+    {Name = "Cyan",    C1 = Color3.fromRGB(0, 210, 255), C2 = Color3.fromRGB(80, 120, 255)},
+    {Name = "Purple",  C1 = Color3.fromRGB(180, 90, 255), C2 = Color3.fromRGB(255, 80, 180)},
+    {Name = "Crimson", C1 = Color3.fromRGB(255, 75, 95),  C2 = Color3.fromRGB(255, 150, 50)},
+}
+
+local function getThemeByName(name)
+    for _, t in ipairs(PresetThemes) do
+        if t.Name == name then return t end
+    end
+    return PresetThemes[1]
+end
+
+local initTheme = getThemeByName(SaveData.ThemeName)
+
 local Theme = {
     Bg = Color3.fromRGB(11, 12, 18),
     Sidebar = Color3.fromRGB(8, 9, 14),
@@ -25,15 +106,16 @@ local Theme = {
     Input = Color3.fromRGB(24, 26, 36),
     Text = Color3.fromRGB(240, 244, 255),
     Muted = Color3.fromRGB(140, 148, 168),
-    Accent = Color3.fromRGB(0, 235, 155),
-    Accent2 = Color3.fromRGB(0, 170, 255),
+    Accent = initTheme.C1,
+    Accent2 = initTheme.C2,
     Danger = Color3.fromRGB(235, 65, 80),
     Warning = Color3.fromRGB(255, 195, 45),
 }
 
-local SoundEnabled = true
-local RGBEnabled = true
+local SoundEnabled = SaveData.SoundEnabled
+local RGBEnabled = SaveData.RGBEnabled
 local HubAlive = true
+local isResizingGlobal = false
 
 local SoundIds = {
     Click   = "rbxassetid://6895079853",
@@ -64,14 +146,14 @@ local function playSound(kind, volume, pitch)
     Debris:AddItem(s, 2.5)
 end
 
--- Đối tượng phát nhạc nền (Music Player)
+-- Đối tượng phát nhạc nền
 local MusicSound = Instance.new("Sound")
 MusicSound.Name = "MinhDucMusicPlayer"
-MusicSound.Volume = 0.5
-MusicSound.Looped = true
+MusicSound.Volume = SaveData.MusicVolume
+MusicSound.Looped = SaveData.MusicLooped
 MusicSound.Parent = SoundContainer
 
--- Quản lý Stroke & Accent để đồng bộ RGB hoặc Theme tĩnh
+-- Quản lý Stroke & Accent
 local AllStrokes = {}
 local AccentObjects = {}
 local function registerStroke(stroke)
@@ -81,9 +163,13 @@ local function registerAccent(obj, prop)
     table.insert(AccentObjects, {Obj = obj, Prop = prop})
 end
 
-local function applyThemeAccent(color1, color2)
+local function applyThemeAccent(color1, color2, themeName)
     Theme.Accent = color1
     Theme.Accent2 = color2 or color1
+    if themeName then
+        SaveData.ThemeName = themeName
+        writeSaveFile()
+    end
     for _, item in ipairs(AccentObjects) do
         if item.Obj and item.Obj.Parent then
             item.Obj[item.Prop] = color1
@@ -131,6 +217,7 @@ local function addStroke(parent, thickness, useRgb, color, transparency)
     st.Thickness = thickness or 1.2
     st.Color = color or Theme.Accent
     st.Transparency = transparency or 0.15
+    st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
     st.Parent = parent
     if useRgb then registerStroke(st) end
     return st
@@ -266,7 +353,7 @@ LoadingTitle.BackgroundTransparency = 1
 LoadingTitle.Font = Enum.Font.GothamBlack
 LoadingTitle.TextColor3 = Theme.Text
 LoadingTitle.TextSize = 18
-LoadingTitle.Text = "MINHDUC HUB V3.1"
+LoadingTitle.Text = "MINHDUC HUB V3.2"
 addGradient(LoadingTitle, Theme.Accent, Theme.Accent2, 0)
 
 local LoadingSub = Instance.new("TextLabel", LoadingFrame)
@@ -393,12 +480,11 @@ addCorner(MobileBtn, 10)
 addStroke(MobileBtn, 1.2, false, Theme.Accent, 0.3)
 addButtonFX(MobileBtn, Theme.CardHover, Theme.Card, "Success")
 
--- Chạy loading
 task.spawn(function()
     local steps = {
         {pct = 25, msg = "Đang nạp giao diện Dark Glass..."},
         {pct = 55, msg = "Đang khởi tạo âm thanh & trình phát nhạc..."},
-        {pct = 82, msg = "Đang tích hợp DEX Explorer Pro..."},
+        {pct = 82, msg = LoadedFromSave and "Đang khôi phục tiến trình đã lưu..." or "Đang tích hợp DEX Explorer Pro..."},
         {pct = 100, msg = "Hoàn tất! Đang mở đăng nhập..."},
     }
     for i = 1, 100 do
@@ -437,7 +523,6 @@ SelectionHighlight.OutlineTransparency = 0
 SelectionHighlight.Enabled = false
 SelectionHighlight.Parent = ScreenGui
 
--- Nút mở/ẩn HUB (kéo thả được)
 local ToggleButton = Instance.new("ImageButton")
 ToggleButton.Name = "HUBToggle"
 ToggleButton.Size = UDim2.new(0, 50, 0, 50)
@@ -449,7 +534,6 @@ ToggleButton.Parent = ScreenGui
 addCorner(ToggleButton, 25)
 addStroke(ToggleButton, 2, true)
 
--- Khung chính
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.BackgroundColor3 = Theme.Bg
@@ -516,10 +600,9 @@ SubBrand.Font = Enum.Font.GothamMedium
 SubBrand.TextColor3 = Theme.Muted
 SubBrand.TextSize = 9
 SubBrand.TextXAlignment = Enum.TextXAlignment.Left
-SubBrand.Text = "v3.1 • Pro Edition"
+SubBrand.Text = "v3.2 • Pro Edition"
 SubBrand.ZIndex = 3
 
--- Stats Card
 local InfoStatsFrame = Instance.new("Frame", SideBar)
 InfoStatsFrame.Size = UDim2.new(1, -14, 0, 44)
 InfoStatsFrame.Position = UDim2.new(0, 7, 0, 46)
@@ -564,7 +647,7 @@ TabContainer.ZIndex = 3
 local TabListLayout = Instance.new("UIListLayout", TabContainer)
 TabListLayout.Padding = UDim.new(0, 4)
 
--- Header Top Right (Minimize Button)
+-- Header Top Right
 local TopHeader = Instance.new("Frame", MainFrame)
 TopHeader.Size = UDim2.new(1, -132, 0, 28)
 TopHeader.Position = UDim2.new(0, 128, 0, 6)
@@ -600,11 +683,12 @@ end)
 -- Content Area
 local ContentArea = Instance.new("Frame", MainFrame)
 ContentArea.Name = "ContentArea"
-ContentArea.Size = UDim2.new(1, -134, 1, -44)
+ContentArea.Size = UDim2.new(1, -134, 1, -46)
 ContentArea.Position = UDim2.new(0, 128, 0, 36)
 ContentArea.BackgroundTransparency = 1
 ContentArea.ZIndex = 2
 
+-- ĐÃ SỬA: Thêm đủ PaddingLeft / PaddingTop / PaddingRight / PaddingBottom để không bị cắt viền UIStroke
 local function makeScrollContainer()
     local sf = Instance.new("ScrollingFrame", ContentArea)
     sf.Size = UDim2.new(1, 0, 1, 0)
@@ -615,12 +699,17 @@ local function makeScrollContainer()
     sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
     sf.CanvasSize = UDim2.new(0, 0, 0, 0)
     sf.Visible = false
+
     local layout = Instance.new("UIListLayout", sf)
     layout.Padding = UDim.new(0, 7)
     layout.SortOrder = Enum.SortOrder.LayoutOrder
+
     local pad = Instance.new("UIPadding", sf)
-    pad.PaddingRight = UDim.new(0, 6)
-    pad.PaddingBottom = UDim.new(0, 6)
+    pad.PaddingLeft = UDim.new(0, 4)
+    pad.PaddingTop = UDim.new(0, 4)
+    pad.PaddingRight = UDim.new(0, 8)
+    pad.PaddingBottom = UDim.new(0, 8)
+
     registerAccent(sf, "ScrollBarImageColor3")
     return sf
 end
@@ -656,7 +745,7 @@ PathText.Text = "📁 game"
 PathText.TextColor3 = Theme.Text
 PathText.Font = Enum.Font.GothamBold
 PathText.TextSize = 11
-PathText.TextTruncate = Enum.TextTruncate.AtEnd -- ĐÃ SỬA: Roblox không có AtStart
+PathText.TextTruncate = Enum.TextTruncate.AtEnd
 PathText.TextXAlignment = Enum.TextXAlignment.Left
 
 local BackBtn = Instance.new("TextButton", DexMain)
@@ -1051,7 +1140,7 @@ BtnView.Activated:Connect(function()
 end)
 
 -- ==========================================
--- ĐIỀU HƯỚNG TABS (CÓ THANH INDICATOR)
+-- ĐIỀU HƯỚNG TABS
 -- ==========================================
 local Tabs = {}
 local IsDexLoadedFirstTime = false
@@ -1117,7 +1206,6 @@ local TabWorld = createTabBtn("🌍", "World DEX", "🌍 DEX Explorer Pro", Cont
 end)
 local TabSettings = createTabBtn("⚙️", "Settings", "⚙️ Cài Đặt Giao Diện", ContainerSettings)
 
--- Active tab mặc định
 Tab1.Btn.BackgroundTransparency = 0.15
 Tab1.Ind.Visible = true
 Tab1.Lbl.TextColor3 = Theme.Text
@@ -1133,7 +1221,7 @@ local function makeCard(parent, height)
     frame.BackgroundTransparency = 0.18
     frame.BorderSizePixel = 0
     addCorner(frame, 8)
-    addStroke(frame, 1.1, true, nil, 0.45)
+    addStroke(frame, 1.1, true, nil, 0.35)
     return frame
 end
 
@@ -1219,11 +1307,11 @@ end
 -- ==========================================
 -- TRẠNG THÁI TÍNH NĂNG
 -- ==========================================
-local SpeedVal, speedActive = 16, false
-local JumpVal, jumpActive = 50, false
-local FovVal, fovActive = 90, false
-local FreecamSpeedVal, isFreecam = 50, false
-local currentFloatHeight, floatMoveSpeed = 0, 0.8
+local SpeedVal, speedActive = SaveData.SpeedVal, false
+local JumpVal, jumpActive = SaveData.JumpVal, false
+local FovVal, fovActive = SaveData.FovVal, false
+local FreecamSpeedVal, isFreecam = SaveData.FreecamSpeedVal, false
+local currentFloatHeight, floatMoveSpeed = 0, SaveData.FloatSpeedVal
 local isHoldingUp, isHoldingDown = false, false
 local SavedLocation = nil
 
@@ -1304,24 +1392,32 @@ end)
 -- ==========================================
 -- TAB 1: MOVEMENT
 -- ==========================================
-createInputToggle(Container1, "Tốc Độ Nhân Vật", 16, Theme.Accent, function(n) SpeedVal = n end, function(s)
+createInputToggle(Container1, "Tốc Độ Nhân Vật", SpeedVal, Theme.Accent, function(n)
+    SpeedVal = n; SaveData.SpeedVal = n; writeSaveFile()
+end, function(s)
     speedActive = s
     createNotification(s and ("Đã bật Tốc Độ: " .. SpeedVal) or "Đã tắt Tốc Độ", "info")
 end)
 
-createInputToggle(Container1, "Độ Cao Nhảy (Jump)", 50, Theme.Accent2, function(n) JumpVal = n end, function(s)
+createInputToggle(Container1, "Độ Cao Nhảy (Jump)", JumpVal, Theme.Accent2, function(n)
+    JumpVal = n; SaveData.JumpVal = n; writeSaveFile()
+end, function(s)
     jumpActive = s
     createNotification(s and ("Đã bật Jump Power: " .. JumpVal) or "Đã tắt Jump Power", "info")
 end)
 
 local triggerOldFreecam
-createInputToggle(Container1, "Xuất Hồn (Freecam)", 50, Theme.Warning, function(n) FreecamSpeedVal = n end, function(s)
+createInputToggle(Container1, "Xuất Hồn (Freecam)", FreecamSpeedVal, Theme.Warning, function(n)
+    FreecamSpeedVal = n; SaveData.FreecamSpeedVal = n; writeSaveFile()
+end, function(s)
     isFreecam = s
     triggerOldFreecam(s)
     createNotification(s and "Đã bật Freecam (WASD + Q/E)" or "Đã tắt Freecam", "info")
 end)
 
-createInputToggle(Container1, "Chế Độ Bay (Float)", 0.8, Theme.Accent, function(n) floatMoveSpeed = n end, function(s)
+createInputToggle(Container1, "Chế Độ Bay (Float)", floatMoveSpeed, Theme.Accent, function(n)
+    floatMoveSpeed = n; SaveData.FloatSpeedVal = n; writeSaveFile()
+end, function(s)
     floatEnabled = s
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if s and hrp then currentFloatHeight = hrp.Position.Y - 3.4 end
@@ -1408,8 +1504,9 @@ createFeatureToggle(Container2, "Sáng Toàn Phần (Fullbright)", function(s)
     end
 end)
 
-createInputToggle(Container2, "Góc Nhìn Camera (FOV)", 90, Theme.Accent2, function(n)
+createInputToggle(Container2, "Góc Nhìn Camera (FOV)", FovVal, Theme.Accent2, function(n)
     FovVal = math.clamp(n, 30, 120)
+    SaveData.FovVal = FovVal; writeSaveFile()
 end, function(s)
     fovActive = s
     local cam = Workspace.CurrentCamera
@@ -1466,7 +1563,7 @@ TpGoBtn.Activated:Connect(function()
 end)
 
 -- ==========================================
--- TAB 3: TRÌNH PHÁT NHẠC (NHẬP ID, + -, TẮT)
+-- TAB 3: TRÌNH PHÁT NHẠC
 -- ==========================================
 local MusicStatusCard = makeCard(ContainerMusic, 42)
 local MusicStatusLabel = Instance.new("TextLabel", MusicStatusCard)
@@ -1481,7 +1578,7 @@ MusicStatusLabel.TextTruncate = Enum.TextTruncate.AtEnd
 MusicStatusLabel.Text = "🎵 Trạng thái: Chưa phát nhạc"
 registerAccent(MusicStatusLabel, "TextColor3")
 
-local MusicInputCard = makeCard(ContainerMusic, 76)
+local MusicInputCard = makeCard(ContainerMusic, 66)
 local MusicInputLbl = Instance.new("TextLabel", MusicInputCard)
 MusicInputLbl.Size = UDim2.new(1, -16, 0, 18)
 MusicInputLbl.Position = UDim2.new(0, 10, 0, 5)
@@ -1494,18 +1591,17 @@ MusicInputLbl.Text = "Nhập ID âm thanh Roblox (ví dụ: 1848354536)"
 
 local MusicIdBox = Instance.new("TextBox", MusicInputCard)
 MusicIdBox.Size = UDim2.new(1, -16, 0, 28)
-MusicIdBox.Position = UDim2.new(0, 8, 0, 26)
+MusicIdBox.Position = UDim2.new(0, 8, 0, 28)
 MusicIdBox.BackgroundColor3 = Theme.Input
 MusicIdBox.TextColor3 = Theme.Text
 MusicIdBox.PlaceholderColor3 = Theme.Muted
 MusicIdBox.PlaceholderText = "Dán ID nhạc hoặc rbxassetid://..."
 MusicIdBox.Font = Enum.Font.GothamMedium
 MusicIdBox.TextSize = 11
-MusicIdBox.Text = ""
+MusicIdBox.Text = SaveData.MusicId or ""
 MusicIdBox.ClearTextOnFocus = false
 addCorner(MusicIdBox, 6)
 
--- Nút Phát / Tắt
 local MusicCtrlCard = makeCard(ContainerMusic, 44)
 local MusicPlayBtn = Instance.new("TextButton", MusicCtrlCard)
 MusicPlayBtn.Size = UDim2.new(0.5, -12, 0, 28)
@@ -1529,7 +1625,6 @@ MusicStopBtn.Text = "⏹ TẮT NHẠC"
 addCorner(MusicStopBtn, 6)
 addButtonFX(MusicStopBtn, Color3.fromRGB(225, 65, 78), Color3.fromRGB(190, 50, 62), "Click")
 
--- Nút tăng giảm âm lượng + -
 local VolCard = makeCard(ContainerMusic, 44)
 local VolText = Instance.new("TextLabel", VolCard)
 VolText.Size = UDim2.new(1, -110, 1, 0)
@@ -1539,7 +1634,7 @@ VolText.Font = Enum.Font.GothamBold
 VolText.TextSize = 11
 VolText.TextColor3 = Theme.Text
 VolText.TextXAlignment = Enum.TextXAlignment.Left
-VolText.Text = "🔊 Âm lượng: 50%"
+VolText.Text = "🔊 Âm lượng: " .. math.floor(MusicSound.Volume * 100 + 0.5) .. "%"
 
 local VolMinusBtn = Instance.new("TextButton", VolCard)
 VolMinusBtn.Size = UDim2.new(0, 38, 0, 26)
@@ -1564,15 +1659,15 @@ addCorner(VolPlusBtn, 6)
 addButtonFX(VolPlusBtn, Theme.CardHover, Theme.Input, "Click")
 
 local function updateVolumeUI()
-    local pct = math.floor(MusicSound.Volume * 100 + 0.5)
-    VolText.Text = "🔊 Âm lượng: " .. pct .. "%"
+    VolText.Text = "🔊 Âm lượng: " .. math.floor(MusicSound.Volume * 100 + 0.5) .. "%"
+    SaveData.MusicVolume = MusicSound.Volume
+    writeSaveFile()
 end
 
 VolMinusBtn.Activated:Connect(function()
     MusicSound.Volume = math.clamp(math.floor((MusicSound.Volume - 0.1) * 10 + 0.5) / 10, 0, 2)
     updateVolumeUI()
 end)
-
 VolPlusBtn.Activated:Connect(function()
     MusicSound.Volume = math.clamp(math.floor((MusicSound.Volume + 0.1) * 10 + 0.5) / 10, 0, 2)
     updateVolumeUI()
@@ -1586,6 +1681,8 @@ local function playMusicFromInput()
         createNotification("Vui lòng nhập ID nhạc hợp lệ!", "error")
         return
     end
+    SaveData.MusicId = id
+    writeSaveFile()
     pcall(function()
         MusicSound:Stop()
         MusicSound.SoundId = "rbxassetid://" .. id
@@ -1600,7 +1697,6 @@ MusicPlayBtn.Activated:Connect(playMusicFromInput)
 MusicIdBox.FocusLost:Connect(function(enterPressed)
     if enterPressed then playMusicFromInput() end
 end)
-
 MusicStopBtn.Activated:Connect(function()
     pcall(function() MusicSound:Stop() end)
     MusicStatusLabel.Text = "🎵 Trạng thái: Đã tắt nhạc"
@@ -1609,21 +1705,52 @@ end)
 
 createFeatureToggle(ContainerMusic, "Lặp Lại Bài Hát (Loop)", function(s)
     MusicSound.Looped = s
-end, true)
+    SaveData.MusicLooped = s
+    writeSaveFile()
+end, SaveData.MusicLooped)
 
 -- ==========================================
--- TAB 5: SETTINGS
+-- TAB 5: SETTINGS (LƯU TIẾN TRÌNH & ẨN MÀU KHI BẬT RGB)
 -- ==========================================
+createFeatureToggle(ContainerSettings, "💾 Lưu Cài Đặt & Tiến Trình", function(s)
+    SaveData.SaveEnabled = s
+    if s then
+        if canFileIO then
+            writeSaveFile()
+            createNotification("Đã bật tự động lưu cài đặt!")
+        else
+            createNotification("Executor không hỗ trợ lưu file!", "error")
+        end
+    else
+        deleteSaveFile()
+        createNotification("Đã tắt lưu & xóa tiến trình cũ.", "info")
+    end
+end, SaveData.SaveEnabled)
+
 createFeatureToggle(ContainerSettings, "Âm Thanh Khi Bấm (UI Sound)", function(s)
     SoundEnabled = s
-end, true)
+    SaveData.SoundEnabled = s
+    writeSaveFile()
+end, SoundEnabled)
+
+-- Khai báo ThemeCard trước để toggle RGB ẩn/hiện trực tiếp
+local ThemeCard
 
 createFeatureToggle(ContainerSettings, "Hiệu Ứng Viền Cầu Vồng (RGB)", function(s)
     RGBEnabled = s
-    if not s then applyThemeAccent(Theme.Accent, Theme.Accent2) end
-end, true)
+    SaveData.RGBEnabled = s
+    writeSaveFile()
+    if ThemeCard then
+        ThemeCard.Visible = not s
+    end
+    if not s then
+        applyThemeAccent(Theme.Accent, Theme.Accent2)
+    end
+end, RGBEnabled)
 
-local ThemeCard = makeCard(ContainerSettings, 58)
+ThemeCard = makeCard(ContainerSettings, 58)
+ThemeCard.Visible = not RGBEnabled -- ĐÃ SỬA: Bật RGB thì ẩn bảng màu riêng bên dưới, tắt RGB thì hiện
+
 local ThemeLbl = Instance.new("TextLabel", ThemeCard)
 ThemeLbl.Size = UDim2.new(1, -16, 0, 18)
 ThemeLbl.Position = UDim2.new(0, 11, 0, 4)
@@ -1632,7 +1759,7 @@ ThemeLbl.Font = Enum.Font.GothamMedium
 ThemeLbl.TextSize = 10
 ThemeLbl.TextColor3 = Theme.Muted
 ThemeLbl.TextXAlignment = Enum.TextXAlignment.Left
-ThemeLbl.Text = "Màu Chủ Đạo Nhanh (tắt RGB để thấy rõ)"
+ThemeLbl.Text = "🎨 Màu Chủ Đạo Riêng"
 
 local ThemeRow = Instance.new("Frame", ThemeCard)
 ThemeRow.Size = UDim2.new(1, -18, 0, 26)
@@ -1642,14 +1769,7 @@ local ThemeLayout = Instance.new("UIListLayout", ThemeRow)
 ThemeLayout.FillDirection = Enum.FillDirection.Horizontal
 ThemeLayout.Padding = UDim.new(0, 6)
 
-local presetThemes = {
-    {Name = "Emerald", C1 = Color3.fromRGB(0, 235, 155), C2 = Color3.fromRGB(0, 170, 255)},
-    {Name = "Cyan",    C1 = Color3.fromRGB(0, 210, 255), C2 = Color3.fromRGB(80, 120, 255)},
-    {Name = "Purple",  C1 = Color3.fromRGB(180, 90, 255), C2 = Color3.fromRGB(255, 80, 180)},
-    {Name = "Crimson", C1 = Color3.fromRGB(255, 75, 95), C2 = Color3.fromRGB(255, 150, 50)},
-}
-
-for _, t in ipairs(presetThemes) do
+for _, t in ipairs(PresetThemes) do
     local tb = Instance.new("TextButton", ThemeRow)
     tb.Size = UDim2.new(0.25, -5, 1, 0)
     tb.BackgroundColor3 = t.C1
@@ -1660,8 +1780,7 @@ for _, t in ipairs(presetThemes) do
     addCorner(tb, 6)
     addButtonFX(tb, nil, nil, "Click")
     tb.Activated:Connect(function()
-        RGBEnabled = false
-        applyThemeAccent(t.C1, t.C2)
+        applyThemeAccent(t.C1, t.C2, t.Name)
         createNotification("Đã đổi màu chủ đạo: " .. t.Name, "info")
     end)
 end
@@ -1695,7 +1814,7 @@ DestroyBtn.Activated:Connect(function()
 end)
 
 -- ==========================================
--- LOGIN & MỞ DASHBOARD (HỖ TRỢ PC + MOBILE + ENTER)
+-- LOGIN & MỞ DASHBOARD
 -- ==========================================
 local function tryLogin()
     local trimmedPass = string.match(PassInput.Text or "", "^%s*(.-)%s*$")
@@ -1719,13 +1838,23 @@ PassInput.FocusLost:Connect(function(enterPressed)
     if enterPressed then tryLogin() end
 end)
 
-local function initDashboard(w, h)
+local function initDashboard(defaultW, defaultH)
     PassGui:Destroy()
+    local w = (LoadedFromSave and SaveData.WinW) or defaultW
+    local h = (LoadedFromSave and SaveData.WinH) or defaultH
     MainFrame.Size = UDim2.new(0, w, 0, h)
-    MainFrame.Position = UDim2.new(0.5, -w/2, 0.5, -h/2)
+    if LoadedFromSave and SaveData.WinX and SaveData.WinY then
+        MainFrame.Position = UDim2.new(0, SaveData.WinX, 0, SaveData.WinY)
+    else
+        MainFrame.Position = UDim2.new(0.5, -w/2, 0.5, -h/2)
+    end
     ScreenGui.Enabled = true
     MainFrame.Visible = true
-    createNotification("MINHDUC HUB V3.1 sẵn sàng!")
+    if LoadedFromSave then
+        createNotification("Đã khôi phục cài đặt đã lưu!")
+    else
+        createNotification("MINHDUC HUB V3.2 sẵn sàng!")
+    end
 end
 
 PcBtn.Activated:Connect(function() initDashboard(490, 315) end)
@@ -1948,11 +2077,12 @@ task.spawn(function()
 end)
 
 -- ==========================================
--- DRAG & RESIZE
+-- DRAG (KHÓA KHI ĐANG RESIZE) & RESIZE ĐỨNG IM
 -- ==========================================
-local function makeDraggable(dragHandle, targetFrame, onClickOnly)
+local function makeDraggable(dragHandle, targetFrame, onClickOnly, isMainDrag)
     local dragging, moved, dragStart, startPos = false, false, nil, nil
     dragHandle.InputBegan:Connect(function(input)
+        if isMainDrag and isResizingGlobal then return end
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true; moved = false
             dragStart = input.Position
@@ -1960,6 +2090,10 @@ local function makeDraggable(dragHandle, targetFrame, onClickOnly)
         end
     end)
     UserInputService.InputChanged:Connect(function(input)
+        if isMainDrag and isResizingGlobal then
+            dragging = false
+            return
+        end
         if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
             local delta = input.Position - dragStart
             if delta.Magnitude > 5 then moved = true end
@@ -1969,49 +2103,86 @@ local function makeDraggable(dragHandle, targetFrame, onClickOnly)
     UserInputService.InputEnded:Connect(function(input)
         if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
             dragging = false
-            if not moved and onClickOnly then onClickOnly() end
+            if moved and isMainDrag then
+                SaveData.WinX = math.floor(targetFrame.AbsolutePosition.X)
+                SaveData.WinY = math.floor(targetFrame.AbsolutePosition.Y)
+                writeSaveFile()
+            elseif not moved and onClickOnly then
+                onClickOnly()
+            end
         end
     end)
 end
 
-makeDraggable(SideBar, MainFrame)
-makeDraggable(TopHeader, MainFrame)
-makeDraggable(ExtFrame, ExtFrame)
+makeDraggable(SideBar, MainFrame, nil, true)
+makeDraggable(TopHeader, MainFrame, nil, true)
+makeDraggable(ExtFrame, ExtFrame, nil, false)
 makeDraggable(ToggleButton, ToggleButton, function()
     if ScreenGui.Enabled then
         playSound("Click", 0.3, MainFrame.Visible and 0.9 or 1.15)
         MainFrame.Visible = not MainFrame.Visible
     end
-end)
+end, false)
 
-local isResizingGlobal, activeResizeHandle = false, nil
-local basePos, baseSize, startMousePos
+-- Tay cầm kéo giãn đẹp (góc dưới phải + góc dưới trái) nằm gọn bên trong không bị cắt
+local activeResizeHandle = nil
+local startMousePos, startAbsPos, startAbsSize
 
-local corners = {
-    TopLeft     = {Pos = UDim2.new(0, -2, 0, -2), Anchor = Vector2.new(0,0), FaceX = -1, FaceY = -1},
-    TopRight    = {Pos = UDim2.new(1, 2, 0, -2),  Anchor = Vector2.new(1,0), FaceX = 1,  FaceY = -1},
-    BottomLeft  = {Pos = UDim2.new(0, -2, 1, 2),  Anchor = Vector2.new(0,1), FaceX = -1, FaceY = 1},
-    BottomRight = {Pos = UDim2.new(1, 2, 1, 2),   Anchor = Vector2.new(1,1), FaceX = 1,  FaceY = 1},
+local resizeHandles = {
+    BottomRight = {
+        Pos = UDim2.new(1, -2, 1, -2),
+        Anchor = Vector2.new(1, 1),
+        FaceX = 1,
+        FaceY = 1,
+        Text = "◢",
+    },
+    BottomLeft = {
+        Pos = UDim2.new(0, 2, 1, -2),
+        Anchor = Vector2.new(0, 1),
+        FaceX = -1,
+        FaceY = 1,
+        Text = "◣",
+    },
 }
 
-for name, info in pairs(corners) do
-    local handle = Instance.new("Frame", MainFrame)
-    handle.Name = name .. "_ResizeHandle"
-    handle.Size = UDim2.new(0, 12, 0, 12)
+for name, info in pairs(resizeHandles) do
+    local handle = Instance.new("TextButton", MainFrame)
+    handle.Name = name .. "_ResizeGrip"
+    handle.Size = UDim2.new(0, 22, 0, 22)
     handle.Position = info.Pos
     handle.AnchorPoint = info.Anchor
-    handle.BackgroundColor3 = Color3.fromRGB(240, 245, 255)
-    handle.BackgroundTransparency = 0.35
-    handle.BorderSizePixel = 0
-    handle.ZIndex = 50
-    addCorner(handle, 4)
+    handle.BackgroundColor3 = Theme.Card
+    handle.BackgroundTransparency = 0.25
+    handle.Text = info.Text
+    handle.TextColor3 = Theme.Accent
+    handle.Font = Enum.Font.GothamBold
+    handle.TextSize = 13
+    handle.AutoButtonColor = false
+    handle.ZIndex = 60
+    addCorner(handle, 6)
+    addStroke(handle, 1, true, nil, 0.3)
+    registerAccent(handle, "TextColor3")
+
+    handle.MouseEnter:Connect(function()
+        TweenService:Create(handle, TweenInfo.new(0.12), {BackgroundTransparency = 0, BackgroundColor3 = Theme.CardHover}):Play()
+    end)
+    handle.MouseLeave:Connect(function()
+        if not isResizingGlobal then
+            TweenService:Create(handle, TweenInfo.new(0.12), {BackgroundTransparency = 0.25, BackgroundColor3 = Theme.Card}):Play()
+        end
+    end)
+
     handle.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             activeResizeHandle = info
             isResizingGlobal = true
             startMousePos = input.Position
-            basePos = MainFrame.Position
-            baseSize = MainFrame.Size
+            -- Chuyển sang tọa độ Offset tuyệt đối để góc đối diện đứng im tuyệt đối khi kéo giãn
+            startAbsPos = MainFrame.AbsolutePosition
+            startAbsSize = MainFrame.AbsoluteSize
+            MainFrame.Position = UDim2.new(0, startAbsPos.X, 0, startAbsPos.Y)
+            MainFrame.Size = UDim2.new(0, startAbsSize.X, 0, startAbsSize.Y)
+            playSound("Click", 0.2, 1.1)
         end
     end)
 end
@@ -2019,18 +2190,25 @@ end
 UserInputService.InputChanged:Connect(function(input)
     if isResizingGlobal and activeResizeHandle and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
         local delta = input.Position - startMousePos
-        local newW = math.clamp(baseSize.X.Offset + delta.X * activeResizeHandle.FaceX, 290, 820)
-        local newH = math.clamp(baseSize.Y.Offset + delta.Y * activeResizeHandle.FaceY, 190, 620)
+        local newW = math.clamp(startAbsSize.X + delta.X * activeResizeHandle.FaceX, 290, 820)
+        local newH = math.clamp(startAbsSize.Y + delta.Y * activeResizeHandle.FaceY, 195, 620)
+        local posX = startAbsPos.X
+        if activeResizeHandle.FaceX == -1 then
+            posX = startAbsPos.X + (startAbsSize.X - newW)
+        end
+        MainFrame.Position = UDim2.new(0, posX, 0, startAbsPos.Y)
         MainFrame.Size = UDim2.new(0, newW, 0, newH)
-        local posX = basePos.X.Offset + (activeResizeHandle.FaceX == -1 and -(newW - baseSize.X.Offset) or 0)
-        local posY = basePos.Y.Offset + (activeResizeHandle.FaceY == -1 and -(newH - baseSize.Y.Offset) or 0)
-        MainFrame.Position = UDim2.new(basePos.X.Scale, posX, basePos.Y.Scale, posY)
     end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+    if isResizingGlobal and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
         isResizingGlobal = false
         activeResizeHandle = nil
+        SaveData.WinW = math.floor(MainFrame.AbsoluteSize.X)
+        SaveData.WinH = math.floor(MainFrame.AbsoluteSize.Y)
+        SaveData.WinX = math.floor(MainFrame.AbsolutePosition.X)
+        SaveData.WinY = math.floor(MainFrame.AbsolutePosition.Y)
+        writeSaveFile()
     end
 end)
