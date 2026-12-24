@@ -1,5 +1,5 @@
 -- ============================================================
--- MINHDUC HUB V3.0 PRO X DEX EXPLORER (SOUND & UI UPGRADED)
+-- MINHDUC HUB V3.1 PRO X DEX EXPLORER (SOUND & MUSIC PLAYER)
 -- Pass mặc định: MINHDUCHUB
 -- ============================================================
 
@@ -44,22 +44,32 @@ local SoundIds = {
     Notify  = "rbxassetid://4590662766",
 }
 
+local function safeParentGui(gui)
+    pcall(function() gui.Parent = CoreGui end)
+    if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+end
+
 local SoundContainer = Instance.new("Folder")
 SoundContainer.Name = "MinhDucHubSounds"
-pcall(function() SoundContainer.Parent = CoreGui end)
-if not SoundContainer.Parent then SoundContainer.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+safeParentGui(SoundContainer)
 
 local function playSound(kind, volume, pitch)
     if not SoundEnabled or not HubAlive then return end
-    local id = SoundIds[kind] or SoundIds.Click
     local s = Instance.new("Sound")
-    s.SoundId = id
+    s.SoundId = SoundIds[kind] or SoundIds.Click
     s.Volume = volume or 0.35
     s.PlaybackSpeed = pitch or 1
     s.Parent = SoundContainer
     pcall(function() s:Play() end)
     Debris:AddItem(s, 2.5)
 end
+
+-- Đối tượng phát nhạc nền (Music Player)
+local MusicSound = Instance.new("Sound")
+MusicSound.Name = "MinhDucMusicPlayer"
+MusicSound.Volume = 0.5
+MusicSound.Looped = true
+MusicSound.Parent = SoundContainer
 
 -- Quản lý Stroke & Accent để đồng bộ RGB hoặc Theme tĩnh
 local AllStrokes = {}
@@ -88,7 +98,7 @@ local function applyThemeAccent(color1, color2)
     end
 end
 
--- Vòng lặp RGB mượt mà (tự dừng khi đóng HUB)
+-- Vòng lặp RGB mượt mà
 task.spawn(function()
     local hue = 0
     while HubAlive do
@@ -108,7 +118,7 @@ task.spawn(function()
     end
 end)
 
--- Helper hiệu ứng UI & kéo thả
+-- Helper hiệu ứng UI
 local function addCorner(parent, radius)
     local c = Instance.new("UICorner")
     c.CornerRadius = UDim.new(0, radius or 8)
@@ -147,14 +157,9 @@ local function addButtonFX(btn, hoverColor, normalColor, soundKind)
             TweenService:Create(btn, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {BackgroundColor3 = normalColor}):Play()
         end)
     end
-    btn.MouseButton1Click:Connect(function()
+    btn.Activated:Connect(function()
         playSound(soundKind or "Click", 0.3, 1.05)
     end)
-end
-
-local function safeParentGui(gui)
-    pcall(function() gui.Parent = CoreGui end)
-    if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 end
 
 -- ==========================================
@@ -261,7 +266,7 @@ LoadingTitle.BackgroundTransparency = 1
 LoadingTitle.Font = Enum.Font.GothamBlack
 LoadingTitle.TextColor3 = Theme.Text
 LoadingTitle.TextSize = 18
-LoadingTitle.Text = "MINHDUC HUB V3.0"
+LoadingTitle.Text = "MINHDUC HUB V3.1"
 addGradient(LoadingTitle, Theme.Accent, Theme.Accent2, 0)
 
 local LoadingSub = Instance.new("TextLabel", LoadingFrame)
@@ -371,7 +376,7 @@ PcBtn.BackgroundColor3 = Theme.Card
 PcBtn.TextColor3 = Theme.Text
 PcBtn.Font = Enum.Font.GothamBold
 PcBtn.TextSize = 12
-PcBtn.Text = "💻 MÁY TÍNH\n(490 x 305)"
+PcBtn.Text = "💻 MÁY TÍNH\n(490 x 315)"
 addCorner(PcBtn, 10)
 addStroke(PcBtn, 1.2, false, Theme.Accent2, 0.3)
 addButtonFX(PcBtn, Theme.CardHover, Theme.Card, "Success")
@@ -383,7 +388,7 @@ MobileBtn.BackgroundColor3 = Theme.Card
 MobileBtn.TextColor3 = Theme.Accent
 MobileBtn.Font = Enum.Font.GothamBold
 MobileBtn.TextSize = 12
-MobileBtn.Text = "📱 DI ĐỘNG\n(345 x 235)"
+MobileBtn.Text = "📱 DI ĐỘNG\n(350 x 240)"
 addCorner(MobileBtn, 10)
 addStroke(MobileBtn, 1.2, false, Theme.Accent, 0.3)
 addButtonFX(MobileBtn, Theme.CardHover, Theme.Card, "Success")
@@ -392,7 +397,7 @@ addButtonFX(MobileBtn, Theme.CardHover, Theme.Card, "Success")
 task.spawn(function()
     local steps = {
         {pct = 25, msg = "Đang nạp giao diện Dark Glass..."},
-        {pct = 55, msg = "Đang khởi tạo hệ thống âm thanh..."},
+        {pct = 55, msg = "Đang khởi tạo âm thanh & trình phát nhạc..."},
         {pct = 82, msg = "Đang tích hợp DEX Explorer Pro..."},
         {pct = 100, msg = "Hoàn tất! Đang mở đăng nhập..."},
     }
@@ -406,7 +411,7 @@ task.spawn(function()
         TweenService:Create(BarFill, TweenInfo.new(0.02, Enum.EasingStyle.Linear), {
             Size = UDim2.new(i / 100, 0, 1, 0)
         }):Play()
-        task.wait(0.016)
+        task.wait(0.014)
     end
     task.wait(0.15)
     LoadingGui:Destroy()
@@ -511,13 +516,13 @@ SubBrand.Font = Enum.Font.GothamMedium
 SubBrand.TextColor3 = Theme.Muted
 SubBrand.TextSize = 9
 SubBrand.TextXAlignment = Enum.TextXAlignment.Left
-SubBrand.Text = "v3.0 • Pro Edition"
+SubBrand.Text = "v3.1 • Pro Edition"
 SubBrand.ZIndex = 3
 
 -- Stats Card
 local InfoStatsFrame = Instance.new("Frame", SideBar)
-InfoStatsFrame.Size = UDim2.new(1, -14, 0, 46)
-InfoStatsFrame.Position = UDim2.new(0, 7, 0, 48)
+InfoStatsFrame.Size = UDim2.new(1, -14, 0, 44)
+InfoStatsFrame.Position = UDim2.new(0, 7, 0, 46)
 InfoStatsFrame.BackgroundColor3 = Theme.Card
 InfoStatsFrame.BackgroundTransparency = 0.15
 InfoStatsFrame.ZIndex = 3
@@ -526,7 +531,7 @@ addStroke(InfoStatsFrame, 1, true, nil, 0.35)
 
 local FpsLabel = Instance.new("TextLabel", InfoStatsFrame)
 FpsLabel.Size = UDim2.new(1, -10, 0, 18)
-FpsLabel.Position = UDim2.new(0, 8, 0, 5)
+FpsLabel.Position = UDim2.new(0, 8, 0, 4)
 FpsLabel.BackgroundTransparency = 1
 FpsLabel.Font = Enum.Font.GothamBold
 FpsLabel.TextSize = 10
@@ -538,7 +543,7 @@ registerAccent(FpsLabel, "TextColor3")
 
 local PlayersLabel = Instance.new("TextLabel", InfoStatsFrame)
 PlayersLabel.Size = UDim2.new(1, -10, 0, 18)
-PlayersLabel.Position = UDim2.new(0, 8, 0, 23)
+PlayersLabel.Position = UDim2.new(0, 8, 0, 22)
 PlayersLabel.BackgroundTransparency = 1
 PlayersLabel.Font = Enum.Font.GothamBold
 PlayersLabel.TextSize = 10
@@ -547,13 +552,17 @@ PlayersLabel.TextXAlignment = Enum.TextXAlignment.Left
 PlayersLabel.Text = "👥 Online: 1/1"
 PlayersLabel.ZIndex = 4
 
-local TabContainer = Instance.new("Frame", SideBar)
-TabContainer.Size = UDim2.new(1, -12, 1, -108)
-TabContainer.Position = UDim2.new(0, 6, 0, 102)
+local TabContainer = Instance.new("ScrollingFrame", SideBar)
+TabContainer.Size = UDim2.new(1, -12, 1, -102)
+TabContainer.Position = UDim2.new(0, 6, 0, 96)
 TabContainer.BackgroundTransparency = 1
+TabContainer.BorderSizePixel = 0
+TabContainer.ScrollBarThickness = 2
+TabContainer.AutomaticCanvasSize = Enum.AutomaticSize.Y
+TabContainer.CanvasSize = UDim2.new(0, 0, 0, 0)
 TabContainer.ZIndex = 3
 local TabListLayout = Instance.new("UIListLayout", TabContainer)
-TabListLayout.Padding = UDim.new(0, 5)
+TabListLayout.Padding = UDim.new(0, 4)
 
 -- Header Top Right (Minimize Button)
 local TopHeader = Instance.new("Frame", MainFrame)
@@ -563,7 +572,7 @@ TopHeader.BackgroundTransparency = 1
 TopHeader.ZIndex = 3
 
 local HeaderTitle = Instance.new("TextLabel", TopHeader)
-HeaderTitle.Size = UDim2.new(1, -66, 1, 0)
+HeaderTitle.Size = UDim2.new(1, -40, 1, 0)
 HeaderTitle.Position = UDim2.new(0, 4, 0, 0)
 HeaderTitle.BackgroundTransparency = 1
 HeaderTitle.Font = Enum.Font.GothamBold
@@ -584,7 +593,7 @@ MinBtn.Text = "—"
 MinBtn.ZIndex = 4
 addCorner(MinBtn, 6)
 addButtonFX(MinBtn, Theme.CardHover, Theme.Card, "Click")
-MinBtn.MouseButton1Click:Connect(function()
+MinBtn.Activated:Connect(function()
     MainFrame.Visible = false
 end)
 
@@ -619,6 +628,7 @@ end
 local Container1 = makeScrollContainer()
 Container1.Visible = true
 local Container2 = makeScrollContainer()
+local ContainerMusic = makeScrollContainer()
 local ContainerWorld = Instance.new("Frame", ContentArea)
 ContainerWorld.Size = UDim2.new(1, 0, 1, 0)
 ContainerWorld.BackgroundTransparency = 1
@@ -646,7 +656,7 @@ PathText.Text = "📁 game"
 PathText.TextColor3 = Theme.Text
 PathText.Font = Enum.Font.GothamBold
 PathText.TextSize = 11
-PathText.TextTruncate = Enum.TextTruncate.AtStart
+PathText.TextTruncate = Enum.TextTruncate.AtEnd -- ĐÃ SỬA: Roblox không có AtStart
 PathText.TextXAlignment = Enum.TextXAlignment.Left
 
 local BackBtn = Instance.new("TextButton", DexMain)
@@ -832,7 +842,7 @@ local function CreateItemRow(child)
     local hasChildren = #child:GetChildren() > 0
     selectBtn.Text = "  " .. (hasChildren and "📂 " or "📄 ") .. child.Name .. " [" .. child.ClassName .. "]"
 
-    selectBtn.MouseButton1Click:Connect(function()
+    selectBtn.Activated:Connect(function()
         playSound("Click", 0.25, 1.15)
         if SelectedBtn and SelectedBtn.Parent then SelectedBtn.BackgroundColor3 = Theme.Card end
         SelectedObject = child
@@ -852,7 +862,7 @@ local function CreateItemRow(child)
         openBtn.TextSize = 9
         addCorner(openBtn, 5)
         addButtonFX(openBtn, Color3.fromRGB(0, 185, 135), Color3.fromRGB(0, 155, 115), "Click")
-        openBtn.MouseButton1Click:Connect(function()
+        openBtn.Activated:Connect(function()
             PlayDexLoadingAnimation("Đang tải thư mục...", function()
                 RenderFolder(child)
             end)
@@ -921,7 +931,7 @@ SearchBox.FocusLost:Connect(function()
             btn.Font = Enum.Font.GothamMedium
             btn.TextSize = 10
             btn.TextTruncate = Enum.TextTruncate.AtEnd
-            btn.MouseButton1Click:Connect(function()
+            btn.Activated:Connect(function()
                 playSound("Click", 0.25, 1.15)
                 if SelectedBtn and SelectedBtn.Parent then SelectedBtn.BackgroundColor3 = Theme.Card end
                 SelectedObject = obj
@@ -933,13 +943,13 @@ SearchBox.FocusLost:Connect(function()
     end
 end)
 
-BackBtn.MouseButton1Click:Connect(function()
+BackBtn.Activated:Connect(function()
     if CurrentFolder ~= game and CurrentFolder.Parent then
         PlayDexLoadingAnimation("Đang trở về...", function() RenderFolder(CurrentFolder.Parent) end)
     end
 end)
 
-BtnCopyName.MouseButton1Click:Connect(function()
+BtnCopyName.Activated:Connect(function()
     if SelectedObject then
         if setclipboard then
             setclipboard(SelectedObject.Name)
@@ -950,7 +960,7 @@ BtnCopyName.MouseButton1Click:Connect(function()
     end
 end)
 
-BtnDelete.MouseButton1Click:Connect(function()
+BtnDelete.Activated:Connect(function()
     if SelectedObject then
         pcall(function() SelectedObject:Destroy() end)
         SelectedObject = nil
@@ -959,7 +969,7 @@ BtnDelete.MouseButton1Click:Connect(function()
     end
 end)
 
-BtnTP.MouseButton1Click:Connect(function()
+BtnTP.Activated:Connect(function()
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     local cf = GetObjectCFrame(SelectedObject)
     if hrp and cf then
@@ -983,7 +993,7 @@ local function StopCameraView()
     BtnView.BackgroundColor3 = Color3.fromRGB(0, 165, 110)
 end
 
-BtnView.MouseButton1Click:Connect(function()
+BtnView.Activated:Connect(function()
     if IsViewingCam then StopCameraView() return end
     if not GetObjectCFrame(SelectedObject) then return end
     IsViewingCam = true
@@ -1048,7 +1058,7 @@ local IsDexLoadedFirstTime = false
 
 local function createTabBtn(icon, labelText, titleText, targetContainer, onFirstOpen)
     local btn = Instance.new("TextButton", TabContainer)
-    btn.Size = UDim2.new(1, 0, 0, 32)
+    btn.Size = UDim2.new(1, 0, 0, 30)
     btn.BackgroundColor3 = Theme.Card
     btn.BackgroundTransparency = 1
     btn.Text = ""
@@ -1079,7 +1089,7 @@ local function createTabBtn(icon, labelText, titleText, targetContainer, onFirst
     local tabData = {Btn = btn, Ind = indicator, Lbl = lbl, Container = targetContainer, Title = titleText}
     table.insert(Tabs, tabData)
 
-    btn.MouseButton1Click:Connect(function()
+    btn.Activated:Connect(function()
         playSound("Tab", 0.28, 1.15)
         for _, t in ipairs(Tabs) do
             local active = (t == tabData)
@@ -1098,6 +1108,7 @@ end
 
 local Tab1 = createTabBtn("🚀", "Movement", "🚀 Di Chuyển & Vật Lý", Container1)
 local Tab2 = createTabBtn("👁️", "Visuals / TP", "👁️ Hiển Thị & Dịch Chuyển", Container2)
+local TabMusic = createTabBtn("🎵", "Nhạc (ID)", "🎵 Trình Phát Nhạc", ContainerMusic)
 local TabWorld = createTabBtn("🌍", "World DEX", "🌍 DEX Explorer Pro", ContainerWorld, function()
     if not IsDexLoadedFirstTime then
         IsDexLoadedFirstTime = true
@@ -1113,7 +1124,7 @@ Tab1.Lbl.TextColor3 = Theme.Text
 Tab1.Lbl.Font = Enum.Font.GothamBold
 
 -- ==========================================
--- BUILDER COMPONENT (TOGGLE, INPUT+TOGGLE, BUTTON)
+-- BUILDER COMPONENT
 -- ==========================================
 local function makeCard(parent, height)
     local frame = Instance.new("Frame", parent)
@@ -1142,7 +1153,7 @@ local function makeSwitch(parent, callback, defaultState)
     knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
     addCorner(knob, 8)
 
-    btn.MouseButton1Click:Connect(function()
+    btn.Activated:Connect(function()
         state = not state
         playSound("Toggle", 0.3, state and 1.25 or 0.85)
         TweenService:Create(btn, TweenInfo.new(0.15), {
@@ -1226,7 +1237,6 @@ local playerEspEnabled = false
 local fullbrightEnabled = false
 local antiAfkEnabled = false
 
--- Lưu thông số Lighting gốc để khôi phục khi tắt Fullbright
 local OrigLighting = {
     Brightness = Lighting.Brightness,
     ClockTime = Lighting.ClockTime,
@@ -1318,7 +1328,6 @@ createInputToggle(Container1, "Chế Độ Bay (Float)", 0.8, Theme.Accent, func
     FloatExternalGui.Enabled = s
 end)
 
--- Tua ngược vị trí
 local RewindCard = makeCard(Container1, 42)
 local RewindLabel = Instance.new("TextLabel", RewindCard)
 RewindLabel.Size = UDim2.new(0.42, 0, 1, 0)
@@ -1352,14 +1361,14 @@ TeleportBackBtn.Text = "QUAY LẠI"
 addCorner(TeleportBackBtn, 6)
 addButtonFX(TeleportBackBtn, Color3.fromRGB(140, 75, 235), Color3.fromRGB(115, 55, 205), "Click")
 
-SavePosBtn.MouseButton1Click:Connect(function()
+SavePosBtn.Activated:Connect(function()
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if hrp then
         SavedLocation = hrp.CFrame
         createNotification("Đã lưu tọa độ hiện tại!")
     end
 end)
-TeleportBackBtn.MouseButton1Click:Connect(function()
+TeleportBackBtn.Activated:Connect(function()
     local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if hrp and SavedLocation then
         hrp.CFrame = SavedLocation
@@ -1412,7 +1421,6 @@ createFeatureToggle(Container2, "Chống Kick AFK (Anti-AFK)", function(s)
     createNotification(s and "Đã bật Anti-AFK!" or "Đã tắt Anti-AFK", "info")
 end)
 
--- Dịch chuyển tới người chơi
 local TpCard = makeCard(Container2, 42)
 local TpInput = Instance.new("TextBox", TpCard)
 TpInput.Size = UDim2.new(1, -104, 0, 26)
@@ -1438,7 +1446,7 @@ TpGoBtn.Text = "TP NGƯỜI CHƠI"
 addCorner(TpGoBtn, 6)
 addButtonFX(TpGoBtn, Color3.fromRGB(0, 175, 250), Color3.fromRGB(0, 150, 220), "Click")
 
-TpGoBtn.MouseButton1Click:Connect(function()
+TpGoBtn.Activated:Connect(function()
     local q = TpInput.Text:lower()
     if q == "" then createNotification("Hãy nhập tên người chơi!", "error") return end
     local found = nil
@@ -1458,7 +1466,153 @@ TpGoBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==========================================
--- TAB 4: SETTINGS
+-- TAB 3: TRÌNH PHÁT NHẠC (NHẬP ID, + -, TẮT)
+-- ==========================================
+local MusicStatusCard = makeCard(ContainerMusic, 42)
+local MusicStatusLabel = Instance.new("TextLabel", MusicStatusCard)
+MusicStatusLabel.Size = UDim2.new(1, -20, 1, 0)
+MusicStatusLabel.Position = UDim2.new(0, 10, 0, 0)
+MusicStatusLabel.BackgroundTransparency = 1
+MusicStatusLabel.Font = Enum.Font.GothamBold
+MusicStatusLabel.TextSize = 11
+MusicStatusLabel.TextColor3 = Theme.Accent
+MusicStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+MusicStatusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+MusicStatusLabel.Text = "🎵 Trạng thái: Chưa phát nhạc"
+registerAccent(MusicStatusLabel, "TextColor3")
+
+local MusicInputCard = makeCard(ContainerMusic, 76)
+local MusicInputLbl = Instance.new("TextLabel", MusicInputCard)
+MusicInputLbl.Size = UDim2.new(1, -16, 0, 18)
+MusicInputLbl.Position = UDim2.new(0, 10, 0, 5)
+MusicInputLbl.BackgroundTransparency = 1
+MusicInputLbl.Font = Enum.Font.GothamMedium
+MusicInputLbl.TextSize = 10
+MusicInputLbl.TextColor3 = Theme.Muted
+MusicInputLbl.TextXAlignment = Enum.TextXAlignment.Left
+MusicInputLbl.Text = "Nhập ID âm thanh Roblox (ví dụ: 1848354536)"
+
+local MusicIdBox = Instance.new("TextBox", MusicInputCard)
+MusicIdBox.Size = UDim2.new(1, -16, 0, 28)
+MusicIdBox.Position = UDim2.new(0, 8, 0, 26)
+MusicIdBox.BackgroundColor3 = Theme.Input
+MusicIdBox.TextColor3 = Theme.Text
+MusicIdBox.PlaceholderColor3 = Theme.Muted
+MusicIdBox.PlaceholderText = "Dán ID nhạc hoặc rbxassetid://..."
+MusicIdBox.Font = Enum.Font.GothamMedium
+MusicIdBox.TextSize = 11
+MusicIdBox.Text = ""
+MusicIdBox.ClearTextOnFocus = false
+addCorner(MusicIdBox, 6)
+
+-- Nút Phát / Tắt
+local MusicCtrlCard = makeCard(ContainerMusic, 44)
+local MusicPlayBtn = Instance.new("TextButton", MusicCtrlCard)
+MusicPlayBtn.Size = UDim2.new(0.5, -12, 0, 28)
+MusicPlayBtn.Position = UDim2.new(0, 8, 0.5, -14)
+MusicPlayBtn.BackgroundColor3 = Color3.fromRGB(0, 175, 115)
+MusicPlayBtn.Font = Enum.Font.GothamBold
+MusicPlayBtn.TextSize = 11
+MusicPlayBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MusicPlayBtn.Text = "▶ PHÁT NHẠC"
+addCorner(MusicPlayBtn, 6)
+addButtonFX(MusicPlayBtn, Color3.fromRGB(0, 205, 135), Color3.fromRGB(0, 175, 115), "Success")
+
+local MusicStopBtn = Instance.new("TextButton", MusicCtrlCard)
+MusicStopBtn.Size = UDim2.new(0.5, -12, 0, 28)
+MusicStopBtn.Position = UDim2.new(0.5, 4, 0.5, -14)
+MusicStopBtn.BackgroundColor3 = Color3.fromRGB(190, 50, 62)
+MusicStopBtn.Font = Enum.Font.GothamBold
+MusicStopBtn.TextSize = 11
+MusicStopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MusicStopBtn.Text = "⏹ TẮT NHẠC"
+addCorner(MusicStopBtn, 6)
+addButtonFX(MusicStopBtn, Color3.fromRGB(225, 65, 78), Color3.fromRGB(190, 50, 62), "Click")
+
+-- Nút tăng giảm âm lượng + -
+local VolCard = makeCard(ContainerMusic, 44)
+local VolText = Instance.new("TextLabel", VolCard)
+VolText.Size = UDim2.new(1, -110, 1, 0)
+VolText.Position = UDim2.new(0, 11, 0, 0)
+VolText.BackgroundTransparency = 1
+VolText.Font = Enum.Font.GothamBold
+VolText.TextSize = 11
+VolText.TextColor3 = Theme.Text
+VolText.TextXAlignment = Enum.TextXAlignment.Left
+VolText.Text = "🔊 Âm lượng: 50%"
+
+local VolMinusBtn = Instance.new("TextButton", VolCard)
+VolMinusBtn.Size = UDim2.new(0, 38, 0, 26)
+VolMinusBtn.Position = UDim2.new(1, -88, 0.5, -13)
+VolMinusBtn.BackgroundColor3 = Theme.Input
+VolMinusBtn.Font = Enum.Font.GothamBlack
+VolMinusBtn.TextSize = 16
+VolMinusBtn.TextColor3 = Theme.Danger
+VolMinusBtn.Text = "−"
+addCorner(VolMinusBtn, 6)
+addButtonFX(VolMinusBtn, Theme.CardHover, Theme.Input, "Click")
+
+local VolPlusBtn = Instance.new("TextButton", VolCard)
+VolPlusBtn.Size = UDim2.new(0, 38, 0, 26)
+VolPlusBtn.Position = UDim2.new(1, -46, 0.5, -13)
+VolPlusBtn.BackgroundColor3 = Theme.Input
+VolPlusBtn.Font = Enum.Font.GothamBlack
+VolPlusBtn.TextSize = 16
+VolPlusBtn.TextColor3 = Theme.Accent
+VolPlusBtn.Text = "+"
+addCorner(VolPlusBtn, 6)
+addButtonFX(VolPlusBtn, Theme.CardHover, Theme.Input, "Click")
+
+local function updateVolumeUI()
+    local pct = math.floor(MusicSound.Volume * 100 + 0.5)
+    VolText.Text = "🔊 Âm lượng: " .. pct .. "%"
+end
+
+VolMinusBtn.Activated:Connect(function()
+    MusicSound.Volume = math.clamp(math.floor((MusicSound.Volume - 0.1) * 10 + 0.5) / 10, 0, 2)
+    updateVolumeUI()
+end)
+
+VolPlusBtn.Activated:Connect(function()
+    MusicSound.Volume = math.clamp(math.floor((MusicSound.Volume + 0.1) * 10 + 0.5) / 10, 0, 2)
+    updateVolumeUI()
+end)
+
+local function playMusicFromInput()
+    local raw = string.gsub(MusicIdBox.Text or "", "%s+", "")
+    local id = string.match(raw, "%d+")
+    if not id then
+        MusicStatusLabel.Text = "🎵 Trạng thái: ID nhạc không hợp lệ!"
+        createNotification("Vui lòng nhập ID nhạc hợp lệ!", "error")
+        return
+    end
+    pcall(function()
+        MusicSound:Stop()
+        MusicSound.SoundId = "rbxassetid://" .. id
+        MusicSound.TimePosition = 0
+        MusicSound:Play()
+    end)
+    MusicStatusLabel.Text = "🎵 Đang phát ID: " .. id
+    createNotification("Đang phát nhạc ID: " .. id)
+end
+
+MusicPlayBtn.Activated:Connect(playMusicFromInput)
+MusicIdBox.FocusLost:Connect(function(enterPressed)
+    if enterPressed then playMusicFromInput() end
+end)
+
+MusicStopBtn.Activated:Connect(function()
+    pcall(function() MusicSound:Stop() end)
+    MusicStatusLabel.Text = "🎵 Trạng thái: Đã tắt nhạc"
+    createNotification("Đã tắt nhạc.", "info")
+end)
+
+createFeatureToggle(ContainerMusic, "Lặp Lại Bài Hát (Loop)", function(s)
+    MusicSound.Looped = s
+end, true)
+
+-- ==========================================
+-- TAB 5: SETTINGS
 -- ==========================================
 createFeatureToggle(ContainerSettings, "Âm Thanh Khi Bấm (UI Sound)", function(s)
     SoundEnabled = s
@@ -1469,7 +1623,6 @@ createFeatureToggle(ContainerSettings, "Hiệu Ứng Viền Cầu Vồng (RGB)",
     if not s then applyThemeAccent(Theme.Accent, Theme.Accent2) end
 end, true)
 
--- Bộ chọn Theme nhanh
 local ThemeCard = makeCard(ContainerSettings, 58)
 local ThemeLbl = Instance.new("TextLabel", ThemeCard)
 ThemeLbl.Size = UDim2.new(1, -16, 0, 18)
@@ -1506,14 +1659,13 @@ for _, t in ipairs(presetThemes) do
     tb.TextColor3 = Color3.fromRGB(15, 18, 25)
     addCorner(tb, 6)
     addButtonFX(tb, nil, nil, "Click")
-    tb.MouseButton1Click:Connect(function()
+    tb.Activated:Connect(function()
         RGBEnabled = false
         applyThemeAccent(t.C1, t.C2)
         createNotification("Đã đổi màu chủ đạo: " .. t.Name, "info")
     end)
 end
 
--- Nút Destroy HUB
 local DestroyCard = makeCard(ContainerSettings, 44)
 local DestroyBtn = Instance.new("TextButton", DestroyCard)
 DestroyBtn.Size = UDim2.new(1, -16, 0, 28)
@@ -1527,10 +1679,11 @@ addCorner(DestroyBtn, 6)
 addButtonFX(DestroyBtn, Color3.fromRGB(220, 60, 75), Color3.fromRGB(185, 45, 58), "Error")
 
 local floatPart = nil
-DestroyBtn.MouseButton1Click:Connect(function()
+DestroyBtn.Activated:Connect(function()
     StopCameraView()
     if triggerOldFreecam then pcall(function() triggerOldFreecam(false) end) end
     if floatPart then floatPart:Destroy() floatPart = nil end
+    pcall(function() MusicSound:Stop() end)
     HubAlive = false
     for _, obj in ipairs(Workspace:GetDescendants()) do
         if obj.Name == "EspHl" and obj:IsA("Highlight") then obj:Destroy() end
@@ -1542,10 +1695,10 @@ DestroyBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==========================================
--- LOGIN & MỞ DASHBOARD
+-- LOGIN & MỞ DASHBOARD (HỖ TRỢ PC + MOBILE + ENTER)
 -- ==========================================
-SubmitBtn.MouseButton1Click:Connect(function()
-    local trimmedPass = string.match(PassInput.Text, "^%s*(.-)%s*$")
+local function tryLogin()
+    local trimmedPass = string.match(PassInput.Text or "", "^%s*(.-)%s*$")
     if trimmedPass == "MINHDUCHUB" then
         playSound("Success", 0.35, 1.1)
         PassFrame.Visible = false
@@ -1559,6 +1712,11 @@ SubmitBtn.MouseButton1Click:Connect(function()
             if PassStroke and PassStroke.Parent then PassStroke.Color = Theme.Accent end
         end)
     end
+end
+
+SubmitBtn.Activated:Connect(tryLogin)
+PassInput.FocusLost:Connect(function(enterPressed)
+    if enterPressed then tryLogin() end
 end)
 
 local function initDashboard(w, h)
@@ -1567,11 +1725,11 @@ local function initDashboard(w, h)
     MainFrame.Position = UDim2.new(0.5, -w/2, 0.5, -h/2)
     ScreenGui.Enabled = true
     MainFrame.Visible = true
-    createNotification("MINHDUC HUB V3.0 sẵn sàng!")
+    createNotification("MINHDUC HUB V3.1 sẵn sàng!")
 end
 
-PcBtn.MouseButton1Click:Connect(function() initDashboard(490, 305) end)
-MobileBtn.MouseButton1Click:Connect(function() initDashboard(345, 235) end)
+PcBtn.Activated:Connect(function() initDashboard(490, 315) end)
+MobileBtn.Activated:Connect(function() initDashboard(350, 240) end)
 
 -- ==========================================
 -- VÒNG LẶP CORE & TỐI ƯU HIỆU NĂNG
@@ -1602,7 +1760,6 @@ function triggerOldFreecam(state)
     end
 end
 
--- FPS & Online Players updater
 do
     local lastUpdate = tick()
     local frameCount = 0
@@ -1651,7 +1808,6 @@ do
     end)
 end
 
--- Float hold movement
 task.spawn(function()
     while HubAlive do
         task.wait(0.03)
@@ -1667,14 +1823,12 @@ task.spawn(function()
     end
 end)
 
--- Infinite Jump
 UserInputService.JumpRequest:Connect(function()
     if not HubAlive or not infJumpEnabled then return end
     local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
     if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
 end)
 
--- Anti-AFK
 LocalPlayer.Idled:Connect(function()
     if HubAlive and antiAfkEnabled then
         pcall(function()
@@ -1684,7 +1838,6 @@ LocalPlayer.Idled:Connect(function()
     end
 end)
 
--- Auto Stand
 task.spawn(function()
     while HubAlive do
         task.wait(0.8)
@@ -1699,7 +1852,6 @@ task.spawn(function()
     end
 end)
 
--- Noclip
 RunService.Stepped:Connect(function()
     if HubAlive and noclipEnabled and not isFreecam and LocalPlayer.Character then
         for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
@@ -1708,7 +1860,6 @@ RunService.Stepped:Connect(function()
     end
 end)
 
--- Float platform
 RunService.Heartbeat:Connect(function()
     if not HubAlive then return end
     local char = LocalPlayer.Character
@@ -1734,7 +1885,6 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
--- Respawn tại chỗ chết & khôi phục Speed/Jump
 local lastDeathPos = nil
 local function listenDeath(char)
     local hum = char:WaitForChild("Humanoid", 5)
@@ -1764,7 +1914,6 @@ LocalPlayer.CharacterAdded:Connect(function(char)
     end
 end)
 
--- ESP tối ưu (chạy mỗi 0.5s thay vì mỗi frame)
 task.spawn(function()
     while HubAlive do
         if espEnabled or playerEspEnabled then
@@ -1799,7 +1948,7 @@ task.spawn(function()
 end)
 
 -- ==========================================
--- DRAG (MAIN, FLOAT WIDGET, TOGGLE BUTTON) & RESIZE
+-- DRAG & RESIZE
 -- ==========================================
 local function makeDraggable(dragHandle, targetFrame, onClickOnly)
     local dragging, moved, dragStart, startPos = false, false, nil, nil
@@ -1835,7 +1984,6 @@ makeDraggable(ToggleButton, ToggleButton, function()
     end
 end)
 
--- Resize corners
 local isResizingGlobal, activeResizeHandle = false, nil
 local basePos, baseSize, startMousePos
 
