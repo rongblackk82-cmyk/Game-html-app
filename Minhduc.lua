@@ -1,6 +1,6 @@
 -- ============================================================
--- MINHDUC HUB V2.7 X DEX EXPLORER PRO (MERGED ULTIMATE)
--- Tích hợp Dex Explorer vào Tab World
+-- MINHDUC HUB V3.0 PRO X DEX EXPLORER (SOUND & UI UPGRADED)
+-- Pass mặc định: MINHDUCHUB
 -- ============================================================
 
 local UserInputService = game:GetService("UserInputService")
@@ -9,255 +9,420 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 local TweenService = game:GetService("TweenService")
 local CoreGui = game:GetService("CoreGui")
+local Lighting = game:GetService("Lighting")
+local Debris = game:GetService("Debris")
+local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 
--- Bảng quản lý tất cả các UIStroke để đồng bộ màu RGB
+-- ==========================================
+-- CẤU HÌNH THEME & ÂM THANH UI
+-- ==========================================
+local Theme = {
+    Bg = Color3.fromRGB(11, 12, 18),
+    Sidebar = Color3.fromRGB(8, 9, 14),
+    Card = Color3.fromRGB(18, 20, 29),
+    CardHover = Color3.fromRGB(26, 29, 42),
+    Input = Color3.fromRGB(24, 26, 36),
+    Text = Color3.fromRGB(240, 244, 255),
+    Muted = Color3.fromRGB(140, 148, 168),
+    Accent = Color3.fromRGB(0, 235, 155),
+    Accent2 = Color3.fromRGB(0, 170, 255),
+    Danger = Color3.fromRGB(235, 65, 80),
+    Warning = Color3.fromRGB(255, 195, 45),
+}
+
+local SoundEnabled = true
+local RGBEnabled = true
+local HubAlive = true
+
+local SoundIds = {
+    Click   = "rbxassetid://6895079853",
+    Toggle  = "rbxassetid://6042053626",
+    Tab     = "rbxassetid://6895079853",
+    Success = "rbxassetid://4590662766",
+    Error   = "rbxassetid://4590657391",
+    Notify  = "rbxassetid://4590662766",
+}
+
+local SoundContainer = Instance.new("Folder")
+SoundContainer.Name = "MinhDucHubSounds"
+pcall(function() SoundContainer.Parent = CoreGui end)
+if not SoundContainer.Parent then SoundContainer.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+local function playSound(kind, volume, pitch)
+    if not SoundEnabled or not HubAlive then return end
+    local id = SoundIds[kind] or SoundIds.Click
+    local s = Instance.new("Sound")
+    s.SoundId = id
+    s.Volume = volume or 0.35
+    s.PlaybackSpeed = pitch or 1
+    s.Parent = SoundContainer
+    pcall(function() s:Play() end)
+    Debris:AddItem(s, 2.5)
+end
+
+-- Quản lý Stroke & Accent để đồng bộ RGB hoặc Theme tĩnh
 local AllStrokes = {}
+local AccentObjects = {}
 local function registerStroke(stroke)
     table.insert(AllStrokes, stroke)
 end
+local function registerAccent(obj, prop)
+    table.insert(AccentObjects, {Obj = obj, Prop = prop})
+end
 
--- Vòng lặp đổi màu RGB mượt mà
+local function applyThemeAccent(color1, color2)
+    Theme.Accent = color1
+    Theme.Accent2 = color2 or color1
+    for _, item in ipairs(AccentObjects) do
+        if item.Obj and item.Obj.Parent then
+            item.Obj[item.Prop] = color1
+        end
+    end
+    if not RGBEnabled then
+        for _, stroke in ipairs(AllStrokes) do
+            if stroke and stroke.Parent then
+                stroke.Color = color1
+            end
+        end
+    end
+end
+
+-- Vòng lặp RGB mượt mà (tự dừng khi đóng HUB)
 task.spawn(function()
-    while true do
-        for hue = 0, 1, 0.002 do
-            local color = Color3.fromHSV(hue, 0.85, 0.9)
-            for _, stroke in pairs(AllStrokes) do
+    local hue = 0
+    while HubAlive do
+        if RGBEnabled then
+            hue = (hue + 0.0025) % 1
+            local color = Color3.fromHSV(hue, 0.8, 0.95)
+            for i = #AllStrokes, 1, -1 do
+                local stroke = AllStrokes[i]
                 if stroke and stroke.Parent then
                     stroke.Color = color
+                else
+                    table.remove(AllStrokes, i)
                 end
             end
-            task.wait(0.01)
         end
+        task.wait(0.02)
     end
 end)
 
+-- Helper hiệu ứng UI & kéo thả
+local function addCorner(parent, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 8)
+    c.Parent = parent
+    return c
+end
+
+local function addStroke(parent, thickness, useRgb, color, transparency)
+    local st = Instance.new("UIStroke")
+    st.Thickness = thickness or 1.2
+    st.Color = color or Theme.Accent
+    st.Transparency = transparency or 0.15
+    st.Parent = parent
+    if useRgb then registerStroke(st) end
+    return st
+end
+
+local function addGradient(parent, c1, c2, rotation)
+    local g = Instance.new("UIGradient")
+    g.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, c1),
+        ColorSequenceKeypoint.new(1, c2),
+    })
+    g.Rotation = rotation or 0
+    g.Parent = parent
+    return g
+end
+
+local function addButtonFX(btn, hoverColor, normalColor, soundKind)
+    btn.AutoButtonColor = false
+    if normalColor and hoverColor then
+        btn.MouseEnter:Connect(function()
+            TweenService:Create(btn, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {BackgroundColor3 = hoverColor}):Play()
+        end)
+        btn.MouseLeave:Connect(function()
+            TweenService:Create(btn, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {BackgroundColor3 = normalColor}):Play()
+        end)
+    end
+    btn.MouseButton1Click:Connect(function()
+        playSound(soundKind or "Click", 0.3, 1.05)
+    end)
+end
+
+local function safeParentGui(gui)
+    pcall(function() gui.Parent = CoreGui end)
+    if not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+end
+
 -- ==========================================
--- ĐỊNH NGHĨA HÀM TẠO THÔNG BÁO HỆ THỐNG (NOTIFY HIỆN ĐẠI)
+-- HỆ THỐNG THÔNG BÁO (MODERN TOAST)
 -- ==========================================
 local NotifyGui = Instance.new("ScreenGui")
 NotifyGui.Name = "HubNotificationSystem"
 NotifyGui.ResetOnSpawn = false
-pcall(function() NotifyGui.Parent = CoreGui end)
-if not NotifyGui.Parent then NotifyGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+safeParentGui(NotifyGui)
 
-local function createNotification(text)
-    local notifyFrame = Instance.new("Frame")
-    notifyFrame.Size = UDim2.new(0, 240, 0, 48)
-    notifyFrame.Position = UDim2.new(1, 30, 0, 20)
-    notifyFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 18)
-    notifyFrame.BorderSizePixel = 0
-    Instance.new("UICorner", notifyFrame).CornerRadius = UDim.new(0, 8)
-    
-    local notifyStroke = Instance.new("UIStroke", notifyFrame)
-    notifyStroke.Thickness = 1.5
-    registerStroke(notifyStroke)
-    
-    local iconLabel = Instance.new("TextLabel", notifyFrame)
-    iconLabel.Size = UDim2.new(0, 30, 1, 0)
-    iconLabel.Position = UDim2.new(0, 8, 0, 0)
+local NotifyStack = Instance.new("Frame", NotifyGui)
+NotifyStack.Size = UDim2.new(0, 260, 1, -24)
+NotifyStack.Position = UDim2.new(1, -274, 0, 12)
+NotifyStack.BackgroundTransparency = 1
+local NotifyLayout = Instance.new("UIListLayout", NotifyStack)
+NotifyLayout.Padding = UDim.new(0, 8)
+NotifyLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+NotifyLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+
+local function createNotification(text, kind)
+    playSound(kind == "error" and "Error" or "Notify", 0.28, kind == "error" and 0.95 or 1.1)
+
+    local accent = Theme.Accent
+    local icon = "🔔"
+    if kind == "error" then accent = Theme.Danger; icon = "⚠️"
+    elseif kind == "info" then accent = Theme.Accent2; icon = "ℹ️" end
+
+    local holder = Instance.new("Frame", NotifyStack)
+    holder.Size = UDim2.new(1, 0, 0, 50)
+    holder.BackgroundTransparency = 1
+
+    local card = Instance.new("Frame", holder)
+    card.Size = UDim2.new(1, 0, 1, 0)
+    card.Position = UDim2.new(1, 30, 0, 0)
+    card.BackgroundColor3 = Theme.Bg
+    card.BackgroundTransparency = 0.08
+    card.BorderSizePixel = 0
+    addCorner(card, 10)
+    addStroke(card, 1.3, kind ~= "error", accent, 0.2)
+
+    local bar = Instance.new("Frame", card)
+    bar.Size = UDim2.new(0, 3, 1, -14)
+    bar.Position = UDim2.new(0, 6, 0, 7)
+    bar.BackgroundColor3 = accent
+    bar.BorderSizePixel = 0
+    addCorner(bar, 2)
+
+    local iconLabel = Instance.new("TextLabel", card)
+    iconLabel.Size = UDim2.new(0, 26, 1, 0)
+    iconLabel.Position = UDim2.new(0, 13, 0, 0)
     iconLabel.BackgroundTransparency = 1
     iconLabel.Font = Enum.Font.GothamBold
-    iconLabel.TextSize = 16
-    iconLabel.TextColor3 = Color3.fromRGB(0, 255, 150)
-    iconLabel.Text = "🔔"
+    iconLabel.TextSize = 15
+    iconLabel.TextColor3 = accent
+    iconLabel.Text = icon
 
-    local notifyText = Instance.new("TextLabel", notifyFrame)
-    notifyText.Size = UDim2.new(1, -45, 1, 0)
-    notifyText.Position = UDim2.new(0, 38, 0, 0)
+    local notifyText = Instance.new("TextLabel", card)
+    notifyText.Size = UDim2.new(1, -46, 1, -6)
+    notifyText.Position = UDim2.new(0, 40, 0, 3)
     notifyText.BackgroundTransparency = 1
     notifyText.Font = Enum.Font.GothamMedium
     notifyText.TextSize = 11
-    notifyText.TextColor3 = Color3.fromRGB(240, 240, 245)
+    notifyText.TextColor3 = Theme.Text
     notifyText.TextXAlignment = Enum.TextXAlignment.Left
     notifyText.TextWrapped = true
     notifyText.Text = text
-    
-    notifyFrame.Parent = NotifyGui
-    
-    local tweenIn = TweenService:Create(notifyFrame, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-        Position = UDim2.new(1, -260, 0, 20)
-    })
-    tweenIn:Play()
-    
-    task.delay(3.5, function()
-        local tweenOut = TweenService:Create(notifyFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-            Position = UDim2.new(1, 30, 0, 20)
+
+    TweenService:Create(card, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+        Position = UDim2.new(0, 0, 0, 0)
+    }):Play()
+
+    task.delay(3.2, function()
+        if not card or not card.Parent then return end
+        local t = TweenService:Create(card, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+            Position = UDim2.new(1, 30, 0, 0)
         })
-        tweenOut:Play()
-        tweenOut.Completed:Connect(function()
-            notifyFrame:Destroy()
+        t:Play()
+        t.Completed:Connect(function()
+            if holder then holder:Destroy() end
         end)
     end)
 end
 
 -- ==========================================
--- GIAO DIỆN LOADING SCREEN
+-- LOADING SCREEN
 -- ==========================================
 local LoadingGui = Instance.new("ScreenGui")
 LoadingGui.Name = "MinhDucHubLoading"
 LoadingGui.ResetOnSpawn = false
-pcall(function() LoadingGui.Parent = CoreGui end)
-if not LoadingGui.Parent then LoadingGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+safeParentGui(LoadingGui)
 
 local LoadingFrame = Instance.new("Frame", LoadingGui)
-LoadingFrame.Size = UDim2.new(0, 300, 0, 140)
-LoadingFrame.Position = UDim2.new(0.5, -150, 0.5, -70)
-LoadingFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
+LoadingFrame.Size = UDim2.new(0, 310, 0, 145)
+LoadingFrame.Position = UDim2.new(0.5, -155, 0.5, -72)
+LoadingFrame.BackgroundColor3 = Theme.Bg
 LoadingFrame.BorderSizePixel = 0
-Instance.new("UICorner", LoadingFrame).CornerRadius = UDim.new(0, 10)
-
-local LoadingStroke = Instance.new("UIStroke", LoadingFrame)
-LoadingStroke.Thickness = 2
-registerStroke(LoadingStroke)
+addCorner(LoadingFrame, 14)
+addStroke(LoadingFrame, 1.8, true)
 
 local LoadingTitle = Instance.new("TextLabel", LoadingFrame)
-LoadingTitle.Size = UDim2.new(1, 0, 0, 35)
-LoadingTitle.Position = UDim2.new(0, 0, 0, 10)
+LoadingTitle.Size = UDim2.new(1, 0, 0, 36)
+LoadingTitle.Position = UDim2.new(0, 0, 0, 14)
 LoadingTitle.BackgroundTransparency = 1
-LoadingTitle.Font = Enum.Font.GothamBold
-LoadingTitle.TextColor3 = Color3.fromRGB(0, 255, 150)
-LoadingTitle.TextSize = 15
-LoadingTitle.Text = "MINHDUC HUB"
+LoadingTitle.Font = Enum.Font.GothamBlack
+LoadingTitle.TextColor3 = Theme.Text
+LoadingTitle.TextSize = 18
+LoadingTitle.Text = "MINHDUC HUB V3.0"
+addGradient(LoadingTitle, Theme.Accent, Theme.Accent2, 0)
 
 local LoadingSub = Instance.new("TextLabel", LoadingFrame)
 LoadingSub.Size = UDim2.new(1, 0, 0, 20)
-LoadingSub.Position = UDim2.new(0, 0, 0, 40)
+LoadingSub.Position = UDim2.new(0, 0, 0, 52)
 LoadingSub.BackgroundTransparency = 1
-LoadingSub.Font = Enum.Font.Gotham
-LoadingSub.TextColor3 = Color3.fromRGB(200, 200, 200)
+LoadingSub.Font = Enum.Font.GothamMedium
+LoadingSub.TextColor3 = Theme.Muted
 LoadingSub.TextSize = 11
-LoadingSub.Text = "Đang tải script 1%..."
+LoadingSub.Text = "Đang khởi tạo hệ thống..."
 
 local BarBackground = Instance.new("Frame", LoadingFrame)
-BarBackground.Size = UDim2.new(0.85, 0, 0, 10)
-BarBackground.Position = UDim2.new(0.075, 0, 0.7, 0)
-BarBackground.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+BarBackground.Size = UDim2.new(0.84, 0, 0, 10)
+BarBackground.Position = UDim2.new(0.08, 0, 0.72, 0)
+BarBackground.BackgroundColor3 = Theme.Input
 BarBackground.BorderSizePixel = 0
-Instance.new("UICorner", BarBackground).CornerRadius = UDim.new(0, 5)
+addCorner(BarBackground, 5)
 
 local BarFill = Instance.new("Frame", BarBackground)
 BarFill.Size = UDim2.new(0, 0, 1, 0)
-BarFill.BackgroundColor3 = Color3.fromRGB(0, 255, 150)
+BarFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 BarFill.BorderSizePixel = 0
-Instance.new("UICorner", BarFill).CornerRadius = UDim.new(0, 5)
+addCorner(BarFill, 5)
+addGradient(BarFill, Theme.Accent, Theme.Accent2, 0)
 
 -- ==========================================
--- 1. PANEL ĐĂNG NHẬP & CHỌN THIẾT BỊ (PASS: MINHDUCHUB)
+-- PANEL ĐĂNG NHẬP & CHỌN THIẾT BỊ
 -- ==========================================
 local PassGui = Instance.new("ScreenGui")
 PassGui.Name = "AdminLoginGUI"
 PassGui.ResetOnSpawn = false
 PassGui.Enabled = false
-pcall(function() PassGui.Parent = CoreGui end)
-if not PassGui.Parent then PassGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+safeParentGui(PassGui)
 
-local PassFrame = Instance.new("Frame")
-PassFrame.Size = UDim2.new(0, 260, 0, 140)
-PassFrame.Position = UDim2.new(0.5, -130, 0.5, -70)
-PassFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
+local PassFrame = Instance.new("Frame", PassGui)
+PassFrame.Size = UDim2.new(0, 285, 0, 165)
+PassFrame.Position = UDim2.new(0.5, -142, 0.5, -82)
+PassFrame.BackgroundColor3 = Theme.Bg
 PassFrame.BorderSizePixel = 0
-Instance.new("UICorner", PassFrame).CornerRadius = UDim.new(0, 10)
-local PassStroke = Instance.new("UIStroke", PassFrame)
-PassStroke.Color = Color3.fromRGB(255, 60, 60)
-PassStroke.Thickness = 2
-PassFrame.Parent = PassGui
+addCorner(PassFrame, 14)
+local PassStroke = addStroke(PassFrame, 1.8, false, Theme.Accent, 0.1)
 
 local PassTitle = Instance.new("TextLabel", PassFrame)
-PassTitle.Size = UDim2.new(1, 0, 0, 35)
+PassTitle.Size = UDim2.new(1, 0, 0, 28)
+PassTitle.Position = UDim2.new(0, 0, 0, 12)
 PassTitle.BackgroundTransparency = 1
-PassTitle.Font = Enum.Font.GothamBold
-PassTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-PassTitle.TextSize = 13
-PassTitle.Text = "HỆ THỐNG BẢO MẬT HUB"
+PassTitle.Font = Enum.Font.GothamBlack
+PassTitle.TextColor3 = Theme.Text
+PassTitle.TextSize = 14
+PassTitle.Text = "🔐 XÁC THỰC MINHDUC HUB"
+
+local PassSub = Instance.new("TextLabel", PassFrame)
+PassSub.Size = UDim2.new(1, 0, 0, 16)
+PassSub.Position = UDim2.new(0, 0, 0, 38)
+PassSub.BackgroundTransparency = 1
+PassSub.Font = Enum.Font.Gotham
+PassSub.TextColor3 = Theme.Muted
+PassSub.TextSize = 10
+PassSub.Text = "Nhập mật khẩu truy cập để tiếp tục"
 
 local PassInput = Instance.new("TextBox", PassFrame)
-PassInput.Size = UDim2.new(0.9, 0, 0, 35)
-PassInput.Position = UDim2.new(0.05, 0, 0.3, 0)
-PassInput.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
-PassInput.TextColor3 = Color3.fromRGB(255, 255, 255)
-PassInput.Font = Enum.Font.Gotham
-PassInput.TextSize = 13
+PassInput.Size = UDim2.new(0.86, 0, 0, 36)
+PassInput.Position = UDim2.new(0.07, 0, 0.38, 0)
+PassInput.BackgroundColor3 = Theme.Input
+PassInput.TextColor3 = Theme.Text
+PassInput.PlaceholderColor3 = Theme.Muted
+PassInput.Font = Enum.Font.GothamMedium
+PassInput.TextSize = 12
 PassInput.PlaceholderText = "Nhập mật khẩu..."
 PassInput.Text = ""
-Instance.new("UICorner", PassInput).CornerRadius = UDim.new(0, 6)
+addCorner(PassInput, 8)
+addStroke(PassInput, 1, false, Color3.fromRGB(50, 56, 75), 0.3)
 
 local SubmitBtn = Instance.new("TextButton", PassFrame)
-SubmitBtn.Size = UDim2.new(0.9, 0, 0, 35)
-SubmitBtn.Position = UDim2.new(0.05, 0, 0.65, 0)
-SubmitBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 200)
+SubmitBtn.Size = UDim2.new(0.86, 0, 0, 36)
+SubmitBtn.Position = UDim2.new(0.07, 0, 0.67, 0)
+SubmitBtn.BackgroundColor3 = Color3.fromRGB(0, 145, 220)
 SubmitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 SubmitBtn.Font = Enum.Font.GothamBold
-SubmitBtn.TextSize = 13
-SubmitBtn.Text = "XÁC NHẬN"
-Instance.new("UICorner", SubmitBtn).CornerRadius = UDim.new(0, 6)
+SubmitBtn.TextSize = 12
+SubmitBtn.Text = "XÁC NHẬN ĐĂNG NHẬP"
+addCorner(SubmitBtn, 8)
+addGradient(SubmitBtn, Color3.fromRGB(0, 190, 145), Color3.fromRGB(0, 140, 240), 0)
+addButtonFX(SubmitBtn, nil, nil, "Click")
 
-local DeviceFrame = Instance.new("Frame")
-DeviceFrame.Size = UDim2.new(0, 280, 0, 130)
-DeviceFrame.Position = UDim2.new(0.5, -140, 0.5, -65)
-DeviceFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
+local DeviceFrame = Instance.new("Frame", PassGui)
+DeviceFrame.Size = UDim2.new(0, 300, 0, 145)
+DeviceFrame.Position = UDim2.new(0.5, -150, 0.5, -72)
+DeviceFrame.BackgroundColor3 = Theme.Bg
 DeviceFrame.BorderSizePixel = 0
 DeviceFrame.Visible = false
-Instance.new("UICorner", DeviceFrame).CornerRadius = UDim.new(0, 10)
-local DeviceStroke = Instance.new("UIStroke", DeviceFrame)
-DeviceStroke.Color = Color3.fromRGB(0, 255, 150)
-DeviceStroke.Thickness = 2
-DeviceFrame.Parent = PassGui
+addCorner(DeviceFrame, 14)
+addStroke(DeviceFrame, 1.8, true)
 
 local DeviceTitle = Instance.new("TextLabel", DeviceFrame)
-DeviceTitle.Size = UDim2.new(1, 0, 0, 35)
+DeviceTitle.Size = UDim2.new(1, 0, 0, 42)
 DeviceTitle.BackgroundTransparency = 1
-DeviceTitle.Font = Enum.Font.GothamBold
-DeviceTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-DeviceTitle.TextSize = 13
-DeviceTitle.Text = "VUI LÒNG CHỌN GIAO DIỆN"
+DeviceTitle.Font = Enum.Font.GothamBlack
+DeviceTitle.TextColor3 = Theme.Text
+DeviceTitle.TextSize = 14
+DeviceTitle.Text = "CHỌN GIAO DIỆN THIẾT BỊ"
 
 local PcBtn = Instance.new("TextButton", DeviceFrame)
-PcBtn.Size = UDim2.new(0.42, 0, 0, 45)
-PcBtn.Position = UDim2.new(0.06, 0, 0.45, 0)
-PcBtn.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-PcBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+PcBtn.Size = UDim2.new(0.42, 0, 0, 56)
+PcBtn.Position = UDim2.new(0.06, 0, 0.42, 0)
+PcBtn.BackgroundColor3 = Theme.Card
+PcBtn.TextColor3 = Theme.Text
 PcBtn.Font = Enum.Font.GothamBold
 PcBtn.TextSize = 12
-PcBtn.Text = "MÁY TÍNH (PC)"
-Instance.new("UICorner", PcBtn).CornerRadius = UDim.new(0, 6)
+PcBtn.Text = "💻 MÁY TÍNH\n(490 x 305)"
+addCorner(PcBtn, 10)
+addStroke(PcBtn, 1.2, false, Theme.Accent2, 0.3)
+addButtonFX(PcBtn, Theme.CardHover, Theme.Card, "Success")
 
 local MobileBtn = Instance.new("TextButton", DeviceFrame)
-MobileBtn.Size = UDim2.new(0.42, 0, 0, 45)
-MobileBtn.Position = UDim2.new(0.52, 0, 0.45, 0)
-MobileBtn.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-MobileBtn.TextColor3 = Color3.fromRGB(0, 255, 150)
+MobileBtn.Size = UDim2.new(0.42, 0, 0, 56)
+MobileBtn.Position = UDim2.new(0.52, 0, 0.42, 0)
+MobileBtn.BackgroundColor3 = Theme.Card
+MobileBtn.TextColor3 = Theme.Accent
 MobileBtn.Font = Enum.Font.GothamBold
 MobileBtn.TextSize = 12
-MobileBtn.Text = "DI ĐỘNG (MOBILE)"
-Instance.new("UICorner", MobileBtn).CornerRadius = UDim.new(0, 6)
+MobileBtn.Text = "📱 DI ĐỘNG\n(345 x 235)"
+addCorner(MobileBtn, 10)
+addStroke(MobileBtn, 1.2, false, Theme.Accent, 0.3)
+addButtonFX(MobileBtn, Theme.CardHover, Theme.Card, "Success")
 
--- THỰC THI TIẾN TRÌNH LOADING
+-- Chạy loading
 task.spawn(function()
+    local steps = {
+        {pct = 25, msg = "Đang nạp giao diện Dark Glass..."},
+        {pct = 55, msg = "Đang khởi tạo hệ thống âm thanh..."},
+        {pct = 82, msg = "Đang tích hợp DEX Explorer Pro..."},
+        {pct = 100, msg = "Hoàn tất! Đang mở đăng nhập..."},
+    }
     for i = 1, 100 do
-        LoadingSub.Text = "Đang tải script " .. i .. "%..."
+        for _, s in ipairs(steps) do
+            if i <= s.pct then
+                LoadingSub.Text = s.msg .. " (" .. i .. "%)"
+                break
+            end
+        end
         TweenService:Create(BarFill, TweenInfo.new(0.02, Enum.EasingStyle.Linear), {
             Size = UDim2.new(i / 100, 0, 1, 0)
         }):Play()
-        task.wait(0.025)
+        task.wait(0.016)
     end
-    task.wait(0.2)
+    task.wait(0.15)
     LoadingGui:Destroy()
     PassGui.Enabled = true
 end)
 
 -- ==========================================
--- 2. THIẾT KẾ MAIN GUI - DARK THEME
+-- MAIN GUI
 -- ==========================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "ModernDashboardHUB"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Enabled = false
-pcall(function() ScreenGui.Parent = CoreGui end)
-if not ScreenGui.Parent then ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+safeParentGui(ScreenGui)
 
--- Viền Phát Sáng Highlight cho DEX
 local SelectionHighlight = Instance.new("Highlight")
 SelectionHighlight.Name = "DexSelectionHighlight"
 SelectionHighlight.FillColor = Color3.fromRGB(0, 180, 255)
@@ -267,309 +432,327 @@ SelectionHighlight.OutlineTransparency = 0
 SelectionHighlight.Enabled = false
 SelectionHighlight.Parent = ScreenGui
 
--- NÚT ẨN/HIỆN ĐÃ ĐỔI SANG ID MỚI: 5771949440
+-- Nút mở/ẩn HUB (kéo thả được)
 local ToggleButton = Instance.new("ImageButton")
 ToggleButton.Name = "HUBToggle"
 ToggleButton.Size = UDim2.new(0, 50, 0, 50)
-ToggleButton.Position = UDim2.new(0, 15, 0, 15)
-ToggleButton.BackgroundColor3 = Color3.fromRGB(10, 10, 12)
-ToggleButton.BackgroundTransparency = 0.1
+ToggleButton.Position = UDim2.new(0, 16, 0, 16)
+ToggleButton.BackgroundColor3 = Theme.Bg
+ToggleButton.BackgroundTransparency = 0.08
 ToggleButton.Image = "rbxassetid://5771949440"
-local UICornerToggle = Instance.new("UICorner", ToggleButton)
-UICornerToggle.CornerRadius = UDim.new(1, 0)
-local ToggleStroke = Instance.new("UIStroke", ToggleButton)
-ToggleStroke.Thickness = 2
-registerStroke(ToggleStroke)
 ToggleButton.Parent = ScreenGui
+addCorner(ToggleButton, 25)
+addStroke(ToggleButton, 2, true)
 
--- KHUNG CHÍNH GIAO DIỆN TỐI (DARK THEME)
+-- Khung chính
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
+MainFrame.BackgroundColor3 = Theme.Bg
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
 MainFrame.Visible = false
 MainFrame.ClipsDescendants = true
-Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
-
-local MainStroke = Instance.new("UIStroke", MainFrame)
-MainStroke.Thickness = 2
-registerStroke(MainStroke)
 MainFrame.Parent = ScreenGui
+addCorner(MainFrame, 12)
+addStroke(MainFrame, 2, true)
 
 local MainBackgroundImage = Instance.new("ImageLabel", MainFrame)
 MainBackgroundImage.Name = "BackgroundImage"
 MainBackgroundImage.Size = UDim2.new(1, 0, 1, 0)
-MainBackgroundImage.Position = UDim2.new(0, 0, 0, 0)
 MainBackgroundImage.Image = "rbxassetid://13314371732"
-MainBackgroundImage.ImageTransparency = 0.75
+MainBackgroundImage.ImageTransparency = 0.84
 MainBackgroundImage.ScaleType = Enum.ScaleType.Crop
 MainBackgroundImage.BackgroundTransparency = 1
 MainBackgroundImage.ZIndex = 0
 
+-- Sidebar
 local SideBar = Instance.new("Frame", MainFrame)
 SideBar.Name = "SideBar"
-SideBar.Size = UDim2.new(0, 110, 1, 0)
-SideBar.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
-SideBar.BackgroundTransparency = 0.2
+SideBar.Size = UDim2.new(0, 122, 1, 0)
+SideBar.BackgroundColor3 = Theme.Sidebar
+SideBar.BackgroundTransparency = 0.12
 SideBar.BorderSizePixel = 0
 SideBar.ZIndex = 2
-local SideBarCorner = Instance.new("UICorner", SideBar)
-SideBarCorner.CornerRadius = UDim.new(0, 10)
+addCorner(SideBar, 12)
 
 local SmoothPatch = Instance.new("Frame", SideBar)
-SmoothPatch.Size = UDim2.new(0, 15, 1, 0)
-SmoothPatch.Position = UDim2.new(1, -15, 0, 0)
-SmoothPatch.BackgroundColor3 = Color3.fromRGB(8, 8, 10)
-SmoothPatch.BackgroundTransparency = 0.2
+SmoothPatch.Size = UDim2.new(0, 14, 1, 0)
+SmoothPatch.Position = UDim2.new(1, -14, 0, 0)
+SmoothPatch.BackgroundColor3 = Theme.Sidebar
+SmoothPatch.BackgroundTransparency = 0.12
 SmoothPatch.BorderSizePixel = 0
 SmoothPatch.ZIndex = 2
 
+local SideDivider = Instance.new("Frame", SideBar)
+SideDivider.Size = UDim2.new(0, 1, 1, -16)
+SideDivider.Position = UDim2.new(1, -1, 0, 8)
+SideDivider.BackgroundColor3 = Color3.fromRGB(45, 50, 70)
+SideDivider.BackgroundTransparency = 0.4
+SideDivider.BorderSizePixel = 0
+SideDivider.ZIndex = 3
+
 local BrandLabel = Instance.new("TextLabel", SideBar)
-BrandLabel.Size = UDim2.new(1, 0, 0, 30)
+BrandLabel.Size = UDim2.new(1, -10, 0, 26)
+BrandLabel.Position = UDim2.new(0, 8, 0, 8)
 BrandLabel.BackgroundTransparency = 1
-BrandLabel.Font = Enum.Font.GothamBold
-BrandLabel.TextColor3 = Color3.fromRGB(0, 255, 150)
-BrandLabel.TextSize = 12
+BrandLabel.Font = Enum.Font.GothamBlack
+BrandLabel.TextColor3 = Theme.Accent
+BrandLabel.TextSize = 13
+BrandLabel.TextXAlignment = Enum.TextXAlignment.Left
 BrandLabel.Text = "MINHDUC HUB"
 BrandLabel.ZIndex = 3
+registerAccent(BrandLabel, "TextColor3")
 
 local SubBrand = Instance.new("TextLabel", SideBar)
-SubBrand.Size = UDim2.new(1, 0, 0, 15)
-SubBrand.Position = UDim2.new(0, 0, 0, 25)
+SubBrand.Size = UDim2.new(1, -10, 0, 14)
+SubBrand.Position = UDim2.new(0, 8, 0, 29)
 SubBrand.BackgroundTransparency = 1
-SubBrand.Font = Enum.Font.Gotham
-SubBrand.TextColor3 = Color3.fromRGB(120, 120, 130)
-SubBrand.TextSize = 8
-SubBrand.Text = "v2.7 • Advanced"
+SubBrand.Font = Enum.Font.GothamMedium
+SubBrand.TextColor3 = Theme.Muted
+SubBrand.TextSize = 9
+SubBrand.TextXAlignment = Enum.TextXAlignment.Left
+SubBrand.Text = "v3.0 • Pro Edition"
 SubBrand.ZIndex = 3
 
--- STATS SERVER (FPS & PLAYER)
+-- Stats Card
 local InfoStatsFrame = Instance.new("Frame", SideBar)
-InfoStatsFrame.Size = UDim2.new(1, -10, 0, 45)
-InfoStatsFrame.Position = UDim2.new(0, 5, 0, 45)
-InfoStatsFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+InfoStatsFrame.Size = UDim2.new(1, -14, 0, 46)
+InfoStatsFrame.Position = UDim2.new(0, 7, 0, 48)
+InfoStatsFrame.BackgroundColor3 = Theme.Card
+InfoStatsFrame.BackgroundTransparency = 0.15
 InfoStatsFrame.ZIndex = 3
-Instance.new("UICorner", InfoStatsFrame).CornerRadius = UDim.new(0, 6)
-local InfoStroke = Instance.new("UIStroke", InfoStatsFrame)
-InfoStroke.Thickness = 1
-registerStroke(InfoStroke)
+addCorner(InfoStatsFrame, 8)
+addStroke(InfoStatsFrame, 1, true, nil, 0.35)
 
 local FpsLabel = Instance.new("TextLabel", InfoStatsFrame)
-FpsLabel.Size = UDim2.new(1, 0, 0, 20)
-FpsLabel.Position = UDim2.new(0, 0, 0, 3)
+FpsLabel.Size = UDim2.new(1, -10, 0, 18)
+FpsLabel.Position = UDim2.new(0, 8, 0, 5)
 FpsLabel.BackgroundTransparency = 1
 FpsLabel.Font = Enum.Font.GothamBold
 FpsLabel.TextSize = 10
-FpsLabel.TextColor3 = Color3.fromRGB(0, 255, 150)
-FpsLabel.Text = "FPS: 60"
+FpsLabel.TextColor3 = Theme.Accent
+FpsLabel.TextXAlignment = Enum.TextXAlignment.Left
+FpsLabel.Text = "⚡ FPS: 60"
 FpsLabel.ZIndex = 4
+registerAccent(FpsLabel, "TextColor3")
 
 local PlayersLabel = Instance.new("TextLabel", InfoStatsFrame)
-PlayersLabel.Size = UDim2.new(1, 0, 0, 20)
-PlayersLabel.Position = UDim2.new(0, 0, 0, 22)
+PlayersLabel.Size = UDim2.new(1, -10, 0, 18)
+PlayersLabel.Position = UDim2.new(0, 8, 0, 23)
 PlayersLabel.BackgroundTransparency = 1
 PlayersLabel.Font = Enum.Font.GothamBold
 PlayersLabel.TextSize = 10
-PlayersLabel.TextColor3 = Color3.fromRGB(255, 200, 0)
-PlayersLabel.Text = "Players: 1/1"
+PlayersLabel.TextColor3 = Theme.Warning
+PlayersLabel.TextXAlignment = Enum.TextXAlignment.Left
+PlayersLabel.Text = "👥 Online: 1/1"
 PlayersLabel.ZIndex = 4
 
-task.spawn(function()
-    local lastUpdate = tick()
-    local frameCount = 0
-    RunService.RenderStepped:Connect(function()
-        frameCount = frameCount + 1
-        local now = tick()
-        if now - lastUpdate >= 1 then
-            FpsLabel.Text = "FPS: " .. math.floor(frameCount / (now - lastUpdate))
-            PlayersLabel.Text = "Players: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers
-            frameCount = 0
-            lastUpdate = now
-        end
-    end)
-end)
-
 local TabContainer = Instance.new("Frame", SideBar)
-TabContainer.Size = UDim2.new(1, -10, 1, -105)
-TabContainer.Position = UDim2.new(0, 5, 0, 98)
+TabContainer.Size = UDim2.new(1, -12, 1, -108)
+TabContainer.Position = UDim2.new(0, 6, 0, 102)
 TabContainer.BackgroundTransparency = 1
 TabContainer.ZIndex = 3
 local TabListLayout = Instance.new("UIListLayout", TabContainer)
 TabListLayout.Padding = UDim.new(0, 5)
 
+-- Header Top Right (Minimize Button)
+local TopHeader = Instance.new("Frame", MainFrame)
+TopHeader.Size = UDim2.new(1, -132, 0, 28)
+TopHeader.Position = UDim2.new(0, 128, 0, 6)
+TopHeader.BackgroundTransparency = 1
+TopHeader.ZIndex = 3
+
+local HeaderTitle = Instance.new("TextLabel", TopHeader)
+HeaderTitle.Size = UDim2.new(1, -66, 1, 0)
+HeaderTitle.Position = UDim2.new(0, 4, 0, 0)
+HeaderTitle.BackgroundTransparency = 1
+HeaderTitle.Font = Enum.Font.GothamBold
+HeaderTitle.TextSize = 12
+HeaderTitle.TextColor3 = Theme.Text
+HeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
+HeaderTitle.Text = "🚀 Di Chuyển & Vật Lý"
+HeaderTitle.ZIndex = 3
+
+local MinBtn = Instance.new("TextButton", TopHeader)
+MinBtn.Size = UDim2.new(0, 24, 0, 24)
+MinBtn.Position = UDim2.new(1, -28, 0.5, -12)
+MinBtn.BackgroundColor3 = Theme.Card
+MinBtn.TextColor3 = Theme.Muted
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 13
+MinBtn.Text = "—"
+MinBtn.ZIndex = 4
+addCorner(MinBtn, 6)
+addButtonFX(MinBtn, Theme.CardHover, Theme.Card, "Click")
+MinBtn.MouseButton1Click:Connect(function()
+    MainFrame.Visible = false
+end)
+
+-- Content Area
 local ContentArea = Instance.new("Frame", MainFrame)
 ContentArea.Name = "ContentArea"
-ContentArea.Size = UDim2.new(1, -120, 1, -15)
-ContentArea.Position = UDim2.new(0, 115, 0, 10)
+ContentArea.Size = UDim2.new(1, -134, 1, -44)
+ContentArea.Position = UDim2.new(0, 128, 0, 36)
 ContentArea.BackgroundTransparency = 1
 ContentArea.ZIndex = 2
 
-local Container1 = Instance.new("ScrollingFrame", ContentArea)
-Container1.Size = UDim2.new(1, 0, 1, 0)
-Container1.BackgroundTransparency = 1
-Container1.CanvasSize = UDim2.new(0, 0, 0, 480)
-Container1.ScrollBarThickness = 2
-Container1.ScrollBarImageColor3 = Color3.fromRGB(60, 60, 70)
+local function makeScrollContainer()
+    local sf = Instance.new("ScrollingFrame", ContentArea)
+    sf.Size = UDim2.new(1, 0, 1, 0)
+    sf.BackgroundTransparency = 1
+    sf.BorderSizePixel = 0
+    sf.ScrollBarThickness = 3
+    sf.ScrollBarImageColor3 = Theme.Accent
+    sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+    sf.Visible = false
+    local layout = Instance.new("UIListLayout", sf)
+    layout.Padding = UDim.new(0, 7)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    local pad = Instance.new("UIPadding", sf)
+    pad.PaddingRight = UDim.new(0, 6)
+    pad.PaddingBottom = UDim.new(0, 6)
+    registerAccent(sf, "ScrollBarImageColor3")
+    return sf
+end
 
-local Container2 = Instance.new("ScrollingFrame", ContentArea)
-Container2.Size = UDim2.new(1, 0, 1, 0)
-Container2.BackgroundTransparency = 1
-Container2.CanvasSize = UDim2.new(0, 0, 0, 480)
-Container2.ScrollBarThickness = 2
-Container2.Visible = false
-
--- CONTAINER CỦA DEX EXPLORER (THAY THẾ TAB WORLD CŨ)
+local Container1 = makeScrollContainer()
+Container1.Visible = true
+local Container2 = makeScrollContainer()
 local ContainerWorld = Instance.new("Frame", ContentArea)
 ContainerWorld.Size = UDim2.new(1, 0, 1, 0)
 ContainerWorld.BackgroundTransparency = 1
 ContainerWorld.Visible = false
-
-local UIList1 = Instance.new("UIListLayout", Container1)
-UIList1.Padding = UDim.new(0, 6)
-local UIList2 = Instance.new("UIListLayout", Container2)
-UIList2.Padding = UDim.new(0, 6)
+local ContainerSettings = makeScrollContainer()
 
 -- ==========================================
--- GIAO DIỆN DEX EXPLORER (TÍCH HỢP VÀO CONTAINER WORLD)
+-- DEX EXPLORER (TAB WORLD)
 -- ==========================================
 local DexMain = Instance.new("Frame", ContainerWorld)
 DexMain.Size = UDim2.new(1, 0, 1, 0)
 DexMain.BackgroundTransparency = 1
 
--- Title Bar DEX
 local DexTitleBar = Instance.new("Frame", DexMain)
 DexTitleBar.Size = UDim2.new(1, 0, 0, 26)
-DexTitleBar.BackgroundColor3 = Color3.fromRGB(18, 20, 26)
+DexTitleBar.BackgroundColor3 = Theme.Card
 DexTitleBar.BorderSizePixel = 0
-Instance.new("UICorner", DexTitleBar).CornerRadius = UDim.new(0, 8)
+addCorner(DexTitleBar, 8)
 
 local PathText = Instance.new("TextLabel", DexTitleBar)
-PathText.Size = UDim2.new(1, -10, 1, 0)
+PathText.Size = UDim2.new(1, -14, 1, 0)
 PathText.Position = UDim2.new(0, 10, 0, 0)
 PathText.BackgroundTransparency = 1
 PathText.Text = "📁 game"
-PathText.TextColor3 = Color3.fromRGB(240, 245, 255)
+PathText.TextColor3 = Theme.Text
 PathText.Font = Enum.Font.GothamBold
 PathText.TextSize = 11
+PathText.TextTruncate = Enum.TextTruncate.AtStart
 PathText.TextXAlignment = Enum.TextXAlignment.Left
 
--- Back Button & Search Box
 local BackBtn = Instance.new("TextButton", DexMain)
-BackBtn.Size = UDim2.new(0, 65, 0, 26)
+BackBtn.Size = UDim2.new(0, 66, 0, 26)
 BackBtn.Position = UDim2.new(0, 0, 0, 32)
-BackBtn.BackgroundColor3 = Color3.fromRGB(24, 27, 36)
-BackBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+BackBtn.BackgroundColor3 = Theme.Card
+BackBtn.TextColor3 = Theme.Text
 BackBtn.Text = "⬅ Trở về"
 BackBtn.Font = Enum.Font.GothamBold
 BackBtn.TextSize = 10
-Instance.new("UICorner", BackBtn).CornerRadius = UDim.new(0, 6)
+addCorner(BackBtn, 6)
+addButtonFX(BackBtn, Theme.CardHover, Theme.Card, "Click")
 
 local SearchBox = Instance.new("TextBox", DexMain)
-SearchBox.Size = UDim2.new(1, -70, 0, 26)
-SearchBox.Position = UDim2.new(0, 70, 0, 32)
-SearchBox.BackgroundColor3 = Color3.fromRGB(18, 20, 26)
-SearchBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+SearchBox.Size = UDim2.new(1, -72, 0, 26)
+SearchBox.Position = UDim2.new(0, 72, 0, 32)
+SearchBox.BackgroundColor3 = Theme.Input
+SearchBox.TextColor3 = Theme.Text
 SearchBox.Text = ""
-SearchBox.PlaceholderText = "🔍 Nhập tên tìm kiếm..."
-SearchBox.PlaceholderColor3 = Color3.fromRGB(120, 125, 140)
+SearchBox.PlaceholderText = "🔍 Tìm tên object..."
+SearchBox.PlaceholderColor3 = Theme.Muted
 SearchBox.Font = Enum.Font.Gotham
 SearchBox.TextSize = 11
 SearchBox.ClearTextOnFocus = false
-Instance.new("UICorner", SearchBox).CornerRadius = UDim.new(0, 6)
+addCorner(SearchBox, 6)
 
--- Scroll List Frame DEX
 local ScrollList = Instance.new("ScrollingFrame", DexMain)
-ScrollList.Size = UDim2.new(1, 0, 1, -95)
+ScrollList.Size = UDim2.new(1, 0, 1, -96)
 ScrollList.Position = UDim2.new(0, 0, 0, 64)
-ScrollList.BackgroundColor3 = Color3.fromRGB(9, 10, 13)
-ScrollList.BackgroundTransparency = 0.5
+ScrollList.BackgroundColor3 = Color3.fromRGB(9, 10, 14)
+ScrollList.BackgroundTransparency = 0.4
 ScrollList.BorderSizePixel = 0
 ScrollList.CanvasSize = UDim2.new(0, 0, 0, 0)
 ScrollList.ScrollBarThickness = 3
-ScrollList.ScrollBarImageColor3 = Color3.fromRGB(0, 240, 160)
-ScrollList.AutomaticCanvasSize = Enum.AutomaticSize.None
-Instance.new("UICorner", ScrollList).CornerRadius = UDim.new(0, 8)
-
+ScrollList.ScrollBarImageColor3 = Theme.Accent
+ScrollList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+addCorner(ScrollList, 8)
 local UIListDex = Instance.new("UIListLayout", ScrollList)
 UIListDex.SortOrder = Enum.SortOrder.LayoutOrder
 UIListDex.Padding = UDim.new(0, 3)
 
-UIListDex:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-    ScrollList.CanvasSize = UDim2.new(0, 0, 0, UIListDex.AbsoluteContentSize.Y + 10)
-end)
-
--- Action Frame Buttons DEX
 local ActionFrame = Instance.new("Frame", DexMain)
 ActionFrame.Size = UDim2.new(1, 0, 0, 26)
 ActionFrame.Position = UDim2.new(0, 0, 1, -26)
 ActionFrame.BackgroundTransparency = 1
-
 local UIListAction = Instance.new("UIListLayout", ActionFrame)
 UIListAction.FillDirection = Enum.FillDirection.Horizontal
 UIListAction.Padding = UDim.new(0, 4)
 
-local function createActionButton(text, color)
+local function createActionButton(text, color, widthScale)
     local btn = Instance.new("TextButton", ActionFrame)
-    btn.Size = UDim2.new(0.23, 0, 1, 0) -- Sử dụng scale để responsive trên mobile
-    btn.BackgroundColor3 = color or Color3.fromRGB(24, 27, 36)
+    btn.Size = UDim2.new(widthScale, -3, 1, 0)
+    btn.BackgroundColor3 = color
     btn.TextColor3 = Color3.fromRGB(255, 255, 255)
     btn.Text = text
     btn.Font = Enum.Font.GothamBold
     btn.TextSize = 10
     btn.Visible = false
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    addCorner(btn, 6)
+    addButtonFX(btn, nil, nil, "Click")
     return btn
 end
 
-local BtnCopyName = createActionButton("⭐ Copy", Color3.fromRGB(190, 130, 0))
-local BtnDelete = createActionButton("Xóa", Color3.fromRGB(170, 45, 45))
-local BtnTP = createActionButton("T.Port", Color3.fromRGB(0, 130, 210))
-local BtnView = createActionButton("Xem Cam", Color3.fromRGB(0, 160, 100))
-BtnCopyName.Size = UDim2.new(0.25, 0, 1, 0)
-BtnDelete.Size = UDim2.new(0.22, 0, 1, 0)
-BtnTP.Size = UDim2.new(0.24, 0, 1, 0)
-BtnView.Size = UDim2.new(0.25, 0, 1, 0)
+local BtnCopyName = createActionButton("⭐ Copy", Color3.fromRGB(195, 130, 0), 0.25)
+local BtnDelete   = createActionButton("🗑 Xóa", Color3.fromRGB(175, 48, 55), 0.22)
+local BtnTP       = createActionButton("⚡ TP", Color3.fromRGB(0, 135, 215), 0.23)
+local BtnView     = createActionButton("🎥 Cam", Color3.fromRGB(0, 165, 110), 0.30)
 
--- Dex Loading Screen Overlay
 local DexLoadingFrame = Instance.new("Frame", ContainerWorld)
 DexLoadingFrame.Size = UDim2.new(1, 0, 1, 0)
-DexLoadingFrame.BackgroundColor3 = Color3.fromRGB(10, 11, 15)
-DexLoadingFrame.BackgroundTransparency = 0.2
+DexLoadingFrame.BackgroundColor3 = Theme.Bg
+DexLoadingFrame.BackgroundTransparency = 0.15
 DexLoadingFrame.ZIndex = 10
 DexLoadingFrame.Visible = false
-Instance.new("UICorner", DexLoadingFrame).CornerRadius = UDim.new(0, 12)
+addCorner(DexLoadingFrame, 10)
 
 local DexLoadingText = Instance.new("TextLabel", DexLoadingFrame)
-DexLoadingText.Size = UDim2.new(1, 0, 0, 30)
+DexLoadingText.Size = UDim2.new(1, 0, 0, 26)
 DexLoadingText.Position = UDim2.new(0, 0, 0.4, 0)
 DexLoadingText.BackgroundTransparency = 1
 DexLoadingText.Text = "Đang tải cấu trúc..."
-DexLoadingText.TextColor3 = Color3.fromRGB(240, 245, 255)
+DexLoadingText.TextColor3 = Theme.Text
 DexLoadingText.Font = Enum.Font.GothamBold
-DexLoadingText.TextSize = 13
+DexLoadingText.TextSize = 12
 DexLoadingText.ZIndex = 11
 
 local DexLoadingBarBg = Instance.new("Frame", DexLoadingFrame)
 DexLoadingBarBg.Size = UDim2.new(0.6, 0, 0, 6)
-DexLoadingBarBg.Position = UDim2.new(0.2, 0, 0.55, 0)
-DexLoadingBarBg.BackgroundColor3 = Color3.fromRGB(25, 28, 38)
+DexLoadingBarBg.Position = UDim2.new(0.2, 0, 0.56, 0)
+DexLoadingBarBg.BackgroundColor3 = Theme.Input
 DexLoadingBarBg.BorderSizePixel = 0
 DexLoadingBarBg.ZIndex = 11
-Instance.new("UICorner", DexLoadingBarBg).CornerRadius = UDim.new(1, 0)
+addCorner(DexLoadingBarBg, 3)
 
 local DexLoadingBarFill = Instance.new("Frame", DexLoadingBarBg)
 DexLoadingBarFill.Size = UDim2.new(0, 0, 1, 0)
-DexLoadingBarFill.BackgroundColor3 = Color3.fromRGB(0, 240, 160)
+DexLoadingBarFill.BackgroundColor3 = Theme.Accent
 DexLoadingBarFill.BorderSizePixel = 0
 DexLoadingBarFill.ZIndex = 12
-Instance.new("UICorner", DexLoadingBarFill).CornerRadius = UDim.new(1, 0)
+addCorner(DexLoadingBarFill, 3)
+registerAccent(DexLoadingBarFill, "BackgroundColor3")
 
 local function PlayDexLoadingAnimation(text, callback)
     DexLoadingText.Text = text or "Đang tải dữ liệu..."
     DexLoadingFrame.Visible = true
     DexLoadingBarFill.Size = UDim2.new(0, 0, 1, 0)
-    
     local tween = TweenService:Create(DexLoadingBarFill, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.new(1, 0, 1, 0)})
     tween:Play()
     tween.Completed:Connect(function()
@@ -578,21 +761,13 @@ local function PlayDexLoadingAnimation(text, callback)
     end)
 end
 
--- ==========================================
--- DEX EXPLORER LOGIC
--- ==========================================
+-- DEX Logic
 local CurrentFolder = game
-local SelectedObject = nil
-local SelectedBtn = nil
+local SelectedObject, SelectedBtn = nil, nil
 local IsViewingCam = false
-local ChildAddedConn = nil
-local ChildRemovedConn = nil
-
-local CamConn = nil
-local TouchConnStart, TouchConnMove, TouchConnEnd = nil, nil, nil
-local MouseConnWheel = nil
-local CamAngleX, CamAngleY = 0, 0
-local CamDistance = 12
+local ChildAddedConn, ChildRemovedConn = nil, nil
+local CamConn, TouchConnStart, TouchConnMove, TouchConnEnd, MouseConnWheel = nil, nil, nil, nil, nil
+local CamAngleX, CamAngleY, CamDistance = 0, 0, 12
 
 local function GetObjectCFrame(obj)
     if not obj then return nil end
@@ -605,12 +780,9 @@ local function GetObjectCFrame(obj)
     if obj:IsA("Tool") or obj:IsA("Accoutrement") then
         local handle = obj:FindFirstChild("Handle")
         if handle and handle:IsA("BasePart") then return handle.CFrame end
-        local p = obj:FindFirstChildOfClass("BasePart") or obj:FindFirstChildWhichIsA("BasePart", true)
-        if p then return p.CFrame end
     end
-    local descendantPart = obj:FindFirstChildWhichIsA("BasePart", true)
-    if descendantPart then return descendantPart.CFrame end
-    return nil
+    local d = obj:FindFirstChildWhichIsA("BasePart", true)
+    return d and d.CFrame or nil
 end
 
 local function HighlightObject(obj)
@@ -624,60 +796,45 @@ local function HighlightObject(obj)
 end
 
 local function UpdateActionButtons(obj)
-    BtnCopyName.Visible = false
-    BtnDelete.Visible = false
-    BtnTP.Visible = false
-    BtnView.Visible = false
-
-    if not obj then 
-        HighlightObject(nil)
-        return 
-    end
-
+    BtnCopyName.Visible = false; BtnDelete.Visible = false
+    BtnTP.Visible = false; BtnView.Visible = false
+    if not obj then HighlightObject(nil) return end
     HighlightObject(obj)
-
-    local isService = obj:IsA("DataModel") or obj:IsA("Workspace") or obj == game:GetService("Players") or obj == game:GetService("Lighting") or obj == game:GetService("ReplicatedStorage")
-    
+    local isService = obj:IsA("DataModel") or obj:IsA("Workspace") or obj == Players or obj == Lighting or obj == game:GetService("ReplicatedStorage")
     BtnCopyName.Visible = true
     BtnDelete.Visible = not isService
-
-    if not isService then
-        local cf = GetObjectCFrame(obj)
-        if cf then
-            BtnTP.Visible = true
-            BtnView.Visible = true
-        end
+    if not isService and GetObjectCFrame(obj) then
+        BtnTP.Visible = true
+        BtnView.Visible = true
     end
 end
 
 local function CreateItemRow(child)
-    if child.Name == "DexMobileProUltimateVip" or child.Name == "ModernDashboardHUB" or child == SelectionHighlight then return nil end
-
+    if child.Name == "ModernDashboardHUB" or child.Name == "MinhDucHubSounds" or child == SelectionHighlight then return nil end
     local row = Instance.new("Frame")
-    row.Name = child:GetDebugId()
-    row.Size = UDim2.new(1, 0, 0, 28)
-    row.BackgroundColor3 = (SelectedObject == child) and Color3.fromRGB(0, 110, 210) or Color3.fromRGB(16, 18, 24)
+    row.Name = pcall(function() return child:GetDebugId() end) and child:GetDebugId() or child.Name
+    row.Size = UDim2.new(1, -4, 0, 27)
+    row.BackgroundColor3 = (SelectedObject == child) and Color3.fromRGB(0, 110, 210) or Theme.Card
     row.BorderSizePixel = 0
-    row.LayoutOrder = 100 -- GIỮ NGUYÊN ĐỂ ITEM MỚI NẰM CUỐI
+    row.LayoutOrder = 100
     row.Parent = ScrollList
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+    addCorner(row, 6)
 
     local selectBtn = Instance.new("TextButton", row)
-    selectBtn.Name = "SelectBtn"
-    selectBtn.Size = UDim2.new(0.75, 0, 1, 0)
+    selectBtn.Size = UDim2.new(0.76, 0, 1, 0)
     selectBtn.BackgroundTransparency = 1
-    selectBtn.TextColor3 = Color3.fromRGB(225, 230, 240)
+    selectBtn.TextColor3 = Theme.Text
     selectBtn.TextXAlignment = Enum.TextXAlignment.Left
     selectBtn.Font = Enum.Font.GothamMedium
-    selectBtn.TextSize = 11
-
-    local hasChildren = #child:GetChildren() > 0
-    local prefix = hasChildren and "📂 " or "📄 "
-    selectBtn.Text = "  " .. prefix .. child.Name .. " [" .. child.ClassName .. "]"
+    selectBtn.TextSize = 10
     selectBtn.TextTruncate = Enum.TextTruncate.AtEnd
 
+    local hasChildren = #child:GetChildren() > 0
+    selectBtn.Text = "  " .. (hasChildren and "📂 " or "📄 ") .. child.Name .. " [" .. child.ClassName .. "]"
+
     selectBtn.MouseButton1Click:Connect(function()
-        if SelectedBtn then SelectedBtn.BackgroundColor3 = Color3.fromRGB(16, 18, 24) end
+        playSound("Click", 0.25, 1.15)
+        if SelectedBtn and SelectedBtn.Parent then SelectedBtn.BackgroundColor3 = Theme.Card end
         SelectedObject = child
         SelectedBtn = row
         row.BackgroundColor3 = Color3.fromRGB(0, 110, 210)
@@ -686,53 +843,45 @@ local function CreateItemRow(child)
 
     if hasChildren then
         local openBtn = Instance.new("TextButton", row)
-        openBtn.Name = "OpenBtn"
-        openBtn.Size = UDim2.new(0, 45, 0.75, 0)
-        openBtn.Position = UDim2.new(1, -50, 0.125, 0)
-        openBtn.BackgroundColor3 = Color3.fromRGB(0, 160, 115)
+        openBtn.Size = UDim2.new(0, 46, 0, 20)
+        openBtn.Position = UDim2.new(1, -50, 0.5, -10)
+        openBtn.BackgroundColor3 = Color3.fromRGB(0, 155, 115)
         openBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
         openBtn.Text = "Vào ➔"
         openBtn.Font = Enum.Font.GothamBold
         openBtn.TextSize = 9
-        Instance.new("UICorner", openBtn).CornerRadius = UDim.new(0, 5)
-
+        addCorner(openBtn, 5)
+        addButtonFX(openBtn, Color3.fromRGB(0, 185, 135), Color3.fromRGB(0, 155, 115), "Click")
         openBtn.MouseButton1Click:Connect(function()
             PlayDexLoadingAnimation("Đang tải thư mục...", function()
                 RenderFolder(child)
             end)
         end)
     end
-
     return row
 end
 
 function RenderFolder(targetParent)
     CurrentFolder = targetParent
     PathText.Text = "📁 " .. targetParent:GetFullName()
-
     if ChildAddedConn then ChildAddedConn:Disconnect() end
     if ChildRemovedConn then ChildRemovedConn:Disconnect() end
-
     for _, item in ipairs(ScrollList:GetChildren()) do
         if item:IsA("Frame") or item:IsA("TextButton") then item:Destroy() end
     end
-
-    local children = targetParent:GetChildren()
-    for _, child in ipairs(children) do
+    for _, child in ipairs(targetParent:GetChildren()) do
         CreateItemRow(child)
     end
-
     UpdateActionButtons(SelectedObject)
-
     ChildAddedConn = targetParent.ChildAdded:Connect(function(child)
         if SearchBox.Text == "" and MainFrame.Visible and ContainerWorld.Visible then
             CreateItemRow(child)
         end
     end)
-
     ChildRemovedConn = targetParent.ChildRemoved:Connect(function(child)
         if MainFrame.Visible and ContainerWorld.Visible then
-            local row = ScrollList:FindFirstChild(child:GetDebugId())
+            local id = pcall(function() return child:GetDebugId() end) and child:GetDebugId() or child.Name
+            local row = ScrollList:FindFirstChild(id)
             if row then
                 if SelectedObject == child then
                     SelectedObject = nil
@@ -744,41 +893,37 @@ function RenderFolder(targetParent)
     end)
 end
 
-SearchBox.FocusLost:Connect(function(enterPressed)
-    if SearchBox.Text == "" then
-        RenderFolder(CurrentFolder)
-        return
-    end
-    
+SearchBox.FocusLost:Connect(function()
+    if SearchBox.Text == "" then RenderFolder(CurrentFolder) return end
     if ChildAddedConn then ChildAddedConn:Disconnect() end
     if ChildRemovedConn then ChildRemovedConn:Disconnect() end
-
     local query = SearchBox.Text:lower()
     for _, item in ipairs(ScrollList:GetChildren()) do
         if item:IsA("Frame") or item:IsA("TextButton") then item:Destroy() end
     end
-
     PathText.Text = "🔍 KQ: " .. query
+    local count = 0
     for _, obj in ipairs(game:GetDescendants()) do
+        if count >= 120 then break end
         if obj.Name:lower():find(query, 1, true) then
+            count += 1
             local row = Instance.new("Frame", ScrollList)
-            row.Size = UDim2.new(1, 0, 0, 28)
-            row.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
+            row.Size = UDim2.new(1, -4, 0, 26)
+            row.BackgroundColor3 = Theme.Card
             row.BorderSizePixel = 0
-            Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
-
+            addCorner(row, 6)
             local btn = Instance.new("TextButton", row)
             btn.Size = UDim2.new(1, 0, 1, 0)
             btn.BackgroundTransparency = 1
-            btn.TextColor3 = Color3.fromRGB(225, 230, 240)
+            btn.TextColor3 = Theme.Text
             btn.Text = "  📄 " .. obj:GetFullName() .. " [" .. obj.ClassName .. "]"
             btn.TextXAlignment = Enum.TextXAlignment.Left
             btn.Font = Enum.Font.GothamMedium
             btn.TextSize = 10
             btn.TextTruncate = Enum.TextTruncate.AtEnd
-
             btn.MouseButton1Click:Connect(function()
-                if SelectedBtn then SelectedBtn.BackgroundColor3 = Color3.fromRGB(16, 18, 24) end
+                playSound("Click", 0.25, 1.15)
+                if SelectedBtn and SelectedBtn.Parent then SelectedBtn.BackgroundColor3 = Theme.Card end
                 SelectedObject = obj
                 SelectedBtn = row
                 row.BackgroundColor3 = Color3.fromRGB(0, 110, 210)
@@ -790,18 +935,18 @@ end)
 
 BackBtn.MouseButton1Click:Connect(function()
     if CurrentFolder ~= game and CurrentFolder.Parent then
-        PlayDexLoadingAnimation("Đang trở về...", function()
-            RenderFolder(CurrentFolder.Parent)
-        end)
+        PlayDexLoadingAnimation("Đang trở về...", function() RenderFolder(CurrentFolder.Parent) end)
     end
 end)
 
 BtnCopyName.MouseButton1Click:Connect(function()
-    if SelectedObject and setclipboard then
-        setclipboard(SelectedObject.Name)
-        BtnCopyName.Text = "✓ Đã Chép!"
-        task.wait(0.8)
-        BtnCopyName.Text = "⭐ Copy"
+    if SelectedObject then
+        if setclipboard then
+            setclipboard(SelectedObject.Name)
+            createNotification("Đã chép tên: " .. SelectedObject.Name, "info")
+        else
+            createNotification("Executor không hỗ trợ setclipboard!", "error")
+        end
     end
 end)
 
@@ -810,16 +955,16 @@ BtnDelete.MouseButton1Click:Connect(function()
         pcall(function() SelectedObject:Destroy() end)
         SelectedObject = nil
         HighlightObject(nil)
+        createNotification("Đã xóa object đã chọn.")
     end
 end)
 
 BtnTP.MouseButton1Click:Connect(function()
-    if SelectedObject and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
-        local hrp = LocalPlayer.Character.HumanoidRootPart
-        local cf = GetObjectCFrame(SelectedObject)
-        if cf then
-            hrp.CFrame = cf + Vector3.new(0, 3, 0)
-        end
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local cf = GetObjectCFrame(SelectedObject)
+    if hrp and cf then
+        hrp.CFrame = cf + Vector3.new(0, 3, 0)
+        createNotification("Đã dịch chuyển tới " .. SelectedObject.Name)
     end
 end)
 
@@ -829,609 +974,590 @@ local function StopCameraView()
     if TouchConnMove then TouchConnMove:Disconnect() TouchConnMove = nil end
     if TouchConnEnd then TouchConnEnd:Disconnect() TouchConnEnd = nil end
     if MouseConnWheel then MouseConnWheel:Disconnect() MouseConnWheel = nil end
-
     local cam = Workspace.CurrentCamera
     cam.CameraType = Enum.CameraType.Custom
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
     if hum then cam.CameraSubject = hum end
-
     IsViewingCam = false
-    BtnView.Text = "Xem Cam"
-    BtnView.BackgroundColor3 = Color3.fromRGB(0, 160, 100)
+    BtnView.Text = "🎥 Cam"
+    BtnView.BackgroundColor3 = Color3.fromRGB(0, 165, 110)
 end
 
 BtnView.MouseButton1Click:Connect(function()
-    if IsViewingCam then
-        StopCameraView()
-        return
-    end
-
-    local cf = GetObjectCFrame(SelectedObject)
-    if not cf then return end
-
+    if IsViewingCam then StopCameraView() return end
+    if not GetObjectCFrame(SelectedObject) then return end
     IsViewingCam = true
-    BtnView.Text = "❌ Tắt Cam"
-    BtnView.BackgroundColor3 = Color3.fromRGB(180, 45, 45)
-
+    BtnView.Text = "❌ Tắt"
+    BtnView.BackgroundColor3 = Color3.fromRGB(185, 48, 55)
     local cam = Workspace.CurrentCamera
     cam.CameraType = Enum.CameraType.Scriptable
-
-    CamAngleX = 0
-    CamAngleY = math.rad(-15)
-    CamDistance = 12
+    CamAngleX, CamAngleY, CamDistance = 0, math.rad(-15), 12
 
     CamConn = RunService.RenderStepped:Connect(function()
         local targetCF = GetObjectCFrame(SelectedObject)
-        if not targetCF then
-            StopCameraView()
-            return
-        end
-        
+        if not targetCF then StopCameraView() return end
         local rotCF = CFrame.Angles(0, CamAngleX, 0) * CFrame.Angles(CamAngleY, 0, 0)
-        local camPos = targetCF.Position + (rotCF * Vector3.new(0, 0, CamDistance))
-        cam.CFrame = CFrame.new(camPos, targetCF.Position)
+        cam.CFrame = CFrame.new(targetCF.Position + (rotCF * Vector3.new(0, 0, CamDistance)), targetCF.Position)
     end)
 
-    local activeTouches = {}
-    local initialPinchDist = nil
-    local initialCamDist = nil
-
-    TouchConnStart = UserInputService.TouchStarted:Connect(function(touch, gameProcessed)
-        if gameProcessed then return end
+    local activeTouches, touchCount = {}, 0
+    local initialPinchDist, initialCamDist = nil, nil
+    TouchConnStart = UserInputService.TouchStarted:Connect(function(touch, gp)
+        if gp then return end
+        if not activeTouches[touch] then touchCount += 1 end
         activeTouches[touch] = touch.Position
     end)
-
-    TouchConnMove = UserInputService.TouchMoved:Connect(function(touch, gameProcessed)
-        if gameProcessed then return end
-        local touchList = {}
-        for t, pos in pairs(activeTouches) do
-            if t == touch then activeTouches[t] = touch.Position end
-            table.insert(touchList, activeTouches[t])
-        end
-
-        if #touchList == 1 then
-            local delta = touch.Delta
-            CamAngleX = CamAngleX - (delta.X * 0.006)
-            CamAngleY = math.clamp(CamAngleY - (delta.Y * 0.006), math.rad(-80), math.rad(80))
+    TouchConnMove = UserInputService.TouchMoved:Connect(function(touch, gp)
+        if gp then return end
+        if activeTouches[touch] then activeTouches[touch] = touch.Position end
+        local list = {}
+        for _, pos in pairs(activeTouches) do table.insert(list, pos) end
+        if #list == 1 then
+            CamAngleX -= touch.Delta.X * 0.006
+            CamAngleY = math.clamp(CamAngleY - touch.Delta.Y * 0.006, math.rad(-80), math.rad(80))
             initialPinchDist = nil
-        elseif #touchList >= 2 then
-            local p1, p2 = touchList[1], touchList[2]
-            local currentDist = (p1 - p2).Magnitude
+        elseif #list >= 2 then
+            local dist = (list[1] - list[2]).Magnitude
             if not initialPinchDist then
-                initialPinchDist = currentDist
-                initialCamDist = CamDistance
+                initialPinchDist = dist; initialCamDist = CamDistance
             else
-                local scale = initialPinchDist / math.max(currentDist, 1)
-                CamDistance = math.clamp(initialCamDist * scale, 2, 200)
+                CamDistance = math.clamp(initialCamDist * (initialPinchDist / math.max(dist, 1)), 2, 200)
             end
         end
     end)
-
     TouchConnEnd = UserInputService.TouchEnded:Connect(function(touch)
-        activeTouches[touch] = nil
-        if table.clone(activeTouches) and #activeTouches < 2 then
-            initialPinchDist = nil
+        if activeTouches[touch] then
+            activeTouches[touch] = nil
+            touchCount = math.max(0, touchCount - 1)
         end
+        if touchCount < 2 then initialPinchDist = nil end
     end)
-
-    MouseConnWheel = UserInputService.InputChanged:Connect(function(input, gameProcessed)
-        if gameProcessed then return end
+    MouseConnWheel = UserInputService.InputChanged:Connect(function(input, gp)
+        if gp then return end
         if input.UserInputType == Enum.UserInputType.MouseWheel then
-            CamDistance = math.clamp(CamDistance - (input.Position.Z * 3), 2, 200)
+            CamDistance = math.clamp(CamDistance - input.Position.Z * 3, 2, 200)
         end
     end)
 end)
 
 -- ==========================================
--- ĐIỀU HƯỚNG TABS
+-- ĐIỀU HƯỚNG TABS (CÓ THANH INDICATOR)
 -- ==========================================
-local function createTabBtn(text)
+local Tabs = {}
+local IsDexLoadedFirstTime = false
+
+local function createTabBtn(icon, labelText, titleText, targetContainer, onFirstOpen)
     local btn = Instance.new("TextButton", TabContainer)
-    btn.Size = UDim2.new(1, 0, 0, 30)
-    btn.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+    btn.Size = UDim2.new(1, 0, 0, 32)
+    btn.BackgroundColor3 = Theme.Card
     btn.BackgroundTransparency = 1
-    btn.TextColor3 = Color3.fromRGB(150, 150, 160)
-    btn.Font = Enum.Font.GothamMedium
-    btn.TextSize = 11
-    btn.Text = "  " .. text
-    btn.TextXAlignment = Enum.TextXAlignment.Left
+    btn.Text = ""
+    btn.AutoButtonColor = false
     btn.ZIndex = 3
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    addCorner(btn, 7)
+
+    local indicator = Instance.new("Frame", btn)
+    indicator.Size = UDim2.new(0, 3, 0, 16)
+    indicator.Position = UDim2.new(0, 3, 0.5, -8)
+    indicator.BackgroundColor3 = Theme.Accent
+    indicator.BorderSizePixel = 0
+    indicator.Visible = false
+    addCorner(indicator, 2)
+    registerAccent(indicator, "BackgroundColor3")
+
+    local lbl = Instance.new("TextLabel", btn)
+    lbl.Size = UDim2.new(1, -14, 1, 0)
+    lbl.Position = UDim2.new(0, 11, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.GothamMedium
+    lbl.TextSize = 11
+    lbl.TextColor3 = Theme.Muted
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Text = icon .. "  " .. labelText
+    lbl.ZIndex = 4
+
+    local tabData = {Btn = btn, Ind = indicator, Lbl = lbl, Container = targetContainer, Title = titleText}
+    table.insert(Tabs, tabData)
+
+    btn.MouseButton1Click:Connect(function()
+        playSound("Tab", 0.28, 1.15)
+        for _, t in ipairs(Tabs) do
+            local active = (t == tabData)
+            t.Container.Visible = active
+            t.Ind.Visible = active
+            TweenService:Create(t.Btn, TweenInfo.new(0.15), {BackgroundTransparency = active and 0.15 or 1}):Play()
+            t.Lbl.TextColor3 = active and Theme.Text or Theme.Muted
+            t.Lbl.Font = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
+        end
+        HeaderTitle.Text = titleText
+        if onFirstOpen then onFirstOpen() end
+    end)
+
+    return tabData
+end
+
+local Tab1 = createTabBtn("🚀", "Movement", "🚀 Di Chuyển & Vật Lý", Container1)
+local Tab2 = createTabBtn("👁️", "Visuals / TP", "👁️ Hiển Thị & Dịch Chuyển", Container2)
+local TabWorld = createTabBtn("🌍", "World DEX", "🌍 DEX Explorer Pro", ContainerWorld, function()
+    if not IsDexLoadedFirstTime then
+        IsDexLoadedFirstTime = true
+        PlayDexLoadingAnimation("Khởi tạo DEX Explorer...", function() RenderFolder(game) end)
+    end
+end)
+local TabSettings = createTabBtn("⚙️", "Settings", "⚙️ Cài Đặt Giao Diện", ContainerSettings)
+
+-- Active tab mặc định
+Tab1.Btn.BackgroundTransparency = 0.15
+Tab1.Ind.Visible = true
+Tab1.Lbl.TextColor3 = Theme.Text
+Tab1.Lbl.Font = Enum.Font.GothamBold
+
+-- ==========================================
+-- BUILDER COMPONENT (TOGGLE, INPUT+TOGGLE, BUTTON)
+-- ==========================================
+local function makeCard(parent, height)
+    local frame = Instance.new("Frame", parent)
+    frame.Size = UDim2.new(1, 0, 0, height or 42)
+    frame.BackgroundColor3 = Theme.Card
+    frame.BackgroundTransparency = 0.18
+    frame.BorderSizePixel = 0
+    addCorner(frame, 8)
+    addStroke(frame, 1.1, true, nil, 0.45)
+    return frame
+end
+
+local function makeSwitch(parent, callback, defaultState)
+    local state = defaultState == true
+    local btn = Instance.new("TextButton", parent)
+    btn.Size = UDim2.new(0, 42, 0, 22)
+    btn.Position = UDim2.new(1, -52, 0.5, -11)
+    btn.BackgroundColor3 = state and Theme.Accent or Color3.fromRGB(40, 44, 58)
+    btn.Text = ""
+    btn.AutoButtonColor = false
+    addCorner(btn, 11)
+
+    local knob = Instance.new("Frame", btn)
+    knob.Size = UDim2.new(0, 16, 0, 16)
+    knob.Position = state and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    addCorner(knob, 8)
+
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        playSound("Toggle", 0.3, state and 1.25 or 0.85)
+        TweenService:Create(btn, TweenInfo.new(0.15), {
+            BackgroundColor3 = state and Theme.Accent or Color3.fromRGB(40, 44, 58)
+        }):Play()
+        knob:TweenPosition(state and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8), "Out", "Quad", 0.14, true)
+        callback(state)
+    end)
     return btn
 end
 
-local Tab1Btn = createTabBtn("Movement")
-local Tab2Btn = createTabBtn("Visuals / TP")
-local TabWorldBtn = createTabBtn("World (DEX)")
-
-Tab1Btn.BackgroundTransparency = 0.3
-Tab1Btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-
-Tab1Btn.MouseButton1Click:Connect(function()
-    Container1.Visible = true; Container2.Visible = false; ContainerWorld.Visible = false
-    Tab1Btn.BackgroundTransparency = 0.3; Tab1Btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    Tab2Btn.BackgroundTransparency = 1; Tab2Btn.TextColor3 = Color3.fromRGB(150, 150, 160)
-    TabWorldBtn.BackgroundTransparency = 1; TabWorldBtn.TextColor3 = Color3.fromRGB(150, 150, 160)
-end)
-
-Tab2Btn.MouseButton1Click:Connect(function()
-    Container1.Visible = false; Container2.Visible = true; ContainerWorld.Visible = false
-    Tab1Btn.BackgroundTransparency = 1; Tab1Btn.TextColor3 = Color3.fromRGB(150, 150, 160)
-    Tab2Btn.BackgroundTransparency = 0.3; Tab2Btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    TabWorldBtn.BackgroundTransparency = 1; TabWorldBtn.TextColor3 = Color3.fromRGB(150, 150, 160)
-end)
-
-local IsDexLoadedFirstTime = false
-TabWorldBtn.MouseButton1Click:Connect(function()
-    Container1.Visible = false; Container2.Visible = false; ContainerWorld.Visible = true
-    Tab1Btn.BackgroundTransparency = 1; Tab1Btn.TextColor3 = Color3.fromRGB(150, 150, 160)
-    Tab2Btn.BackgroundTransparency = 1; Tab2Btn.TextColor3 = Color3.fromRGB(150, 150, 160)
-    TabWorldBtn.BackgroundTransparency = 0.3; TabWorldBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    
-    if not IsDexLoadedFirstTime then
-        IsDexLoadedFirstTime = true
-        PlayDexLoadingAnimation("Khởi tạo DEX Explorer...", function()
-            RenderFolder(game)
-        end)
-    end
-end)
-
-local function createFeatureToggle(parent, text, defaultCallback)
-    local frame = Instance.new("Frame", parent)
-    frame.Size = UDim2.new(1, -5, 0, 40)
-    frame.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
-    frame.BackgroundTransparency = 0.25
-    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 6)
-    
-    local elementStroke = Instance.new("UIStroke", frame)
-    elementStroke.Thickness = 1.2
-    registerStroke(elementStroke)
-    
+local function createFeatureToggle(parent, text, callback, defaultState)
+    local frame = makeCard(parent, 40)
     local label = Instance.new("TextLabel", frame)
-    label.Size = UDim2.new(0.7, 0, 1, 0)
-    label.Position = UDim2.new(0, 10, 0, 0)
+    label.Size = UDim2.new(1, -72, 1, 0)
+    label.Position = UDim2.new(0, 11, 0, 0)
     label.BackgroundTransparency = 1
     label.Font = Enum.Font.GothamMedium
     label.TextSize = 11
-    label.TextColor3 = Color3.fromRGB(230, 230, 235)
-    label.Text = text
+    label.TextColor3 = Theme.Text
     label.TextXAlignment = Enum.TextXAlignment.Left
-    
-    local toggleBtn = Instance.new("TextButton", frame)
-    toggleBtn.Size = UDim2.new(0, 42, 0, 22)
-    toggleBtn.Position = UDim2.new(1, -52, 0.5, -11)
-    toggleBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
-    toggleBtn.Text = ""
-    Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 11)
-    
-    local indicator = Instance.new("Frame", toggleBtn)
-    indicator.Size = UDim2.new(0, 16, 0, 16)
-    indicator.Position = UDim2.new(0, 3, 0.5, -8)
-    indicator.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    Instance.new("UICorner", indicator).CornerRadius = UDim.new(0, 8)
-    
-    local state = false
-    toggleBtn.MouseButton1Click:Connect(function()
-        state = not state
-        if state then
-            toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 110)
-            indicator:TweenPosition(UDim2.new(1, -19, 0.5, -8), "Out", "Quad", 0.15, true)
+    label.Text = text
+    makeSwitch(frame, callback, defaultState)
+    return frame
+end
+
+local function createInputToggle(parent, text, defaultVal, valueColor, onValueChange, onToggle)
+    local frame = makeCard(parent, 40)
+    local label = Instance.new("TextLabel", frame)
+    label.Size = UDim2.new(0.5, -8, 1, 0)
+    label.Position = UDim2.new(0, 11, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Font = Enum.Font.GothamMedium
+    label.TextSize = 11
+    label.TextColor3 = Theme.Text
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.TextTruncate = Enum.TextTruncate.AtEnd
+    label.Text = text
+
+    local box = Instance.new("TextBox", frame)
+    box.Size = UDim2.new(0, 52, 0, 24)
+    box.Position = UDim2.new(1, -112, 0.5, -12)
+    box.BackgroundColor3 = Theme.Input
+    box.TextColor3 = valueColor or Theme.Accent
+    box.Font = Enum.Font.GothamBold
+    box.TextSize = 11
+    box.Text = tostring(defaultVal)
+    addCorner(box, 6)
+    box.FocusLost:Connect(function()
+        local num = tonumber(box.Text)
+        if num then
+            onValueChange(num)
+            playSound("Click", 0.2, 1.2)
         else
-            toggleBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
-            indicator:TweenPosition(UDim2.new(0, 3, 0.5, -8), "Out", "Quad", 0.15, true)
+            box.Text = tostring(defaultVal)
         end
-        defaultCallback(state)
     end)
+
+    makeSwitch(frame, onToggle, false)
     return frame
 end
 
 -- ==========================================
--- 3. CÁC TÍNH NĂNG CHÍNH VÀ FLOAT WIDGET
+-- TRẠNG THÁI TÍNH NĂNG
+-- ==========================================
+local SpeedVal, speedActive = 16, false
+local JumpVal, jumpActive = 50, false
+local FovVal, fovActive = 90, false
+local FreecamSpeedVal, isFreecam = 50, false
+local currentFloatHeight, floatMoveSpeed = 0, 0.8
+local isHoldingUp, isHoldingDown = false, false
+local SavedLocation = nil
+
+local autoStandEnabled = false
+local noclipEnabled = false
+local floatEnabled = false
+local infJumpEnabled = false
+local respawnEnabled = false
+local espEnabled = false
+local playerEspEnabled = false
+local fullbrightEnabled = false
+local antiAfkEnabled = false
+
+-- Lưu thông số Lighting gốc để khôi phục khi tắt Fullbright
+local OrigLighting = {
+    Brightness = Lighting.Brightness,
+    ClockTime = Lighting.ClockTime,
+    FogEnd = Lighting.FogEnd,
+    GlobalShadows = Lighting.GlobalShadows,
+    Ambient = Lighting.Ambient,
+}
+
+-- ==========================================
+-- FLOAT CONTROLLER WIDGET
 -- ==========================================
 local FloatExternalGui = Instance.new("ScreenGui")
 FloatExternalGui.Name = "FloatControllerExternal"
 FloatExternalGui.ResetOnSpawn = false
 FloatExternalGui.Enabled = false
-pcall(function() FloatExternalGui.Parent = CoreGui end)
-if not FloatExternalGui.Parent then FloatExternalGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+safeParentGui(FloatExternalGui)
 
 local ExtFrame = Instance.new("Frame", FloatExternalGui)
-ExtFrame.Size = UDim2.new(0, 45, 0, 90)
-ExtFrame.Position = UDim2.new(0.85, 0, 0.6, 0)
-ExtFrame.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
-ExtFrame.BackgroundTransparency = 0.25
-Instance.new("UICorner", ExtFrame).CornerRadius = UDim.new(0, 8)
-local ExtStroke = Instance.new("UIStroke", ExtFrame)
-ExtStroke.Thickness = 1.5
-registerStroke(ExtStroke)
+ExtFrame.Size = UDim2.new(0, 48, 0, 96)
+ExtFrame.Position = UDim2.new(0.86, 0, 0.58, 0)
+ExtFrame.BackgroundColor3 = Theme.Bg
+ExtFrame.BackgroundTransparency = 0.15
+addCorner(ExtFrame, 10)
+addStroke(ExtFrame, 1.5, true)
 
 local ExtUpBtn = Instance.new("TextButton", ExtFrame)
-ExtUpBtn.Size = UDim2.new(0, 33, 0, 33)
-ExtUpBtn.Position = UDim2.new(0.5, -16.5, 0, 8)
-ExtUpBtn.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+ExtUpBtn.Size = UDim2.new(0, 34, 0, 34)
+ExtUpBtn.Position = UDim2.new(0.5, -17, 0, 9)
+ExtUpBtn.BackgroundColor3 = Theme.Card
 ExtUpBtn.Font = Enum.Font.GothamBold
 ExtUpBtn.TextSize = 14
-ExtUpBtn.TextColor3 = Color3.fromRGB(0, 255, 150)
+ExtUpBtn.TextColor3 = Theme.Accent
 ExtUpBtn.Text = "▲"
-Instance.new("UICorner", ExtUpBtn).CornerRadius = UDim.new(0, 6)
-local ExtUpStroke = Instance.new("UIStroke", ExtUpBtn)
-ExtUpStroke.Thickness = 1
-registerStroke(ExtUpStroke)
+addCorner(ExtUpBtn, 7)
+addStroke(ExtUpBtn, 1, true)
 
 local ExtDownBtn = Instance.new("TextButton", ExtFrame)
-ExtDownBtn.Size = UDim2.new(0, 33, 0, 33)
-ExtDownBtn.Position = UDim2.new(0.5, -16.5, 1, -41)
-ExtDownBtn.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+ExtDownBtn.Size = UDim2.new(0, 34, 0, 34)
+ExtDownBtn.Position = UDim2.new(0.5, -17, 1, -43)
+ExtDownBtn.BackgroundColor3 = Theme.Card
 ExtDownBtn.Font = Enum.Font.GothamBold
 ExtDownBtn.TextSize = 14
-ExtDownBtn.TextColor3 = Color3.fromRGB(255, 70, 70)
+ExtDownBtn.TextColor3 = Theme.Danger
 ExtDownBtn.Text = "▼"
-Instance.new("UICorner", ExtDownBtn).CornerRadius = UDim.new(0, 6)
-local ExtDownStroke = Instance.new("UIStroke", ExtDownBtn)
-ExtDownStroke.Thickness = 1
-registerStroke(ExtDownStroke)
+addCorner(ExtDownBtn, 7)
+addStroke(ExtDownBtn, 1, true)
 
-local extDragging, extDragStart, extStartPos
-ExtFrame.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        extDragging = true
-        extDragStart = input.Position
-        extStartPos = ExtFrame.Position
+ExtUpBtn.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        isHoldingUp = true; playSound("Click", 0.2, 1.2)
     end
 end)
-UserInputService.InputChanged:Connect(function(input)
-    if extDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        local delta = input.Position - extDragStart
-        ExtFrame.Position = UDim2.new(extStartPos.X.Scale, extStartPos.X.Offset + delta.X, extStartPos.Y.Scale, extStartPos.Y.Offset + delta.Y)
+ExtUpBtn.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then isHoldingUp = false end
+end)
+ExtDownBtn.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        isHoldingDown = true; playSound("Click", 0.2, 0.9)
     end
 end)
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        extDragging = false
-    end
+ExtDownBtn.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then isHoldingDown = false end
 end)
 
--- --- [1. CHỈNH TỐC ĐỘ (SPEED) & LƯU KHI CHẾT] ---
-local SpeedVal = 16
-local speedActive = false
-
-local SpeedGroupFrame = Instance.new("Frame", Container1)
-SpeedGroupFrame.Size = UDim2.new(1, -5, 0, 40)
-SpeedGroupFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
-SpeedGroupFrame.BackgroundTransparency = 0.25
-Instance.new("UICorner", SpeedGroupFrame).CornerRadius = UDim.new(0, 6)
-local SpeedStroke = Instance.new("UIStroke", SpeedGroupFrame)
-SpeedStroke.Thickness = 1.2
-registerStroke(SpeedStroke)
-
-local SpeedLabel = Instance.new("TextLabel", SpeedGroupFrame)
-SpeedLabel.Size = UDim2.new(0.4, 0, 1, 0)
-SpeedLabel.Position = UDim2.new(0, 10, 0, 0)
-SpeedLabel.BackgroundTransparency = 1
-SpeedLabel.Font = Enum.Font.GothamMedium
-SpeedLabel.TextSize = 11
-SpeedLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-SpeedLabel.Text = "Tốc Độ Nhân Vật"
-SpeedLabel.TextXAlignment = Enum.TextXAlignment.Left
-
-local SpeedInputBox = Instance.new("TextBox", SpeedGroupFrame)
-SpeedInputBox.Size = UDim2.new(0, 50, 0, 22)
-SpeedInputBox.Position = UDim2.new(0.46, 0, 0.5, -11)
-SpeedInputBox.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-SpeedInputBox.TextColor3 = Color3.fromRGB(0, 255, 150)
-SpeedInputBox.Font = Enum.Font.GothamBold
-SpeedInputBox.TextSize = 11
-SpeedInputBox.Text = "16"
-Instance.new("UICorner", SpeedInputBox).CornerRadius = UDim.new(0, 4)
-
-SpeedInputBox.FocusLost:Connect(function()
-    local num = tonumber(SpeedInputBox.Text)
-    if num then SpeedVal = num end
+-- ==========================================
+-- TAB 1: MOVEMENT
+-- ==========================================
+createInputToggle(Container1, "Tốc Độ Nhân Vật", 16, Theme.Accent, function(n) SpeedVal = n end, function(s)
+    speedActive = s
+    createNotification(s and ("Đã bật Tốc Độ: " .. SpeedVal) or "Đã tắt Tốc Độ", "info")
 end)
 
-local SpeedToggleBtn = Instance.new("TextButton", SpeedGroupFrame)
-SpeedToggleBtn.Size = UDim2.new(0, 42, 0, 22)
-SpeedToggleBtn.Position = UDim2.new(1, -52, 0.5, -11)
-SpeedToggleBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
-SpeedToggleBtn.Text = ""
-Instance.new("UICorner", SpeedToggleBtn).CornerRadius = UDim.new(0, 11)
-
-local SpeedToggleInd = Instance.new("Frame", SpeedToggleBtn)
-SpeedToggleInd.Size = UDim2.new(0, 16, 0, 16)
-SpeedToggleInd.Position = UDim2.new(0, 3, 0.5, -8)
-SpeedToggleInd.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-Instance.new("UICorner", SpeedToggleInd).CornerRadius = UDim.new(0, 8)
-
-SpeedToggleBtn.MouseButton1Click:Connect(function()
-    speedActive = not speedActive
-    if speedActive then
-        SpeedToggleBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 110)
-        SpeedToggleInd:TweenPosition(UDim2.new(1, -19, 0.5, -8), "Out", "Quad", 0.15, true)
-        createNotification("Đã bật Tốc Độ: " .. SpeedVal)
-    else
-        SpeedToggleBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
-        SpeedToggleInd:TweenPosition(UDim2.new(0, 3, 0.5, -8), "Out", "Quad", 0.15, true)
-    end
+createInputToggle(Container1, "Độ Cao Nhảy (Jump)", 50, Theme.Accent2, function(n) JumpVal = n end, function(s)
+    jumpActive = s
+    createNotification(s and ("Đã bật Jump Power: " .. JumpVal) or "Đã tắt Jump Power", "info")
 end)
 
--- --- [2. TUA NGƯỢC VỊ TRÍ] ---
-local SavedLocation = nil
+local triggerOldFreecam
+createInputToggle(Container1, "Xuất Hồn (Freecam)", 50, Theme.Warning, function(n) FreecamSpeedVal = n end, function(s)
+    isFreecam = s
+    triggerOldFreecam(s)
+    createNotification(s and "Đã bật Freecam (WASD + Q/E)" or "Đã tắt Freecam", "info")
+end)
 
-local RewindGroupFrame = Instance.new("Frame", Container1)
-RewindGroupFrame.Size = UDim2.new(1, -5, 0, 40)
-RewindGroupFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
-RewindGroupFrame.BackgroundTransparency = 0.25
-Instance.new("UICorner", RewindGroupFrame).CornerRadius = UDim.new(0, 6)
-local RewindStroke = Instance.new("UIStroke", RewindGroupFrame)
-RewindStroke.Thickness = 1.2
-registerStroke(RewindStroke)
+createInputToggle(Container1, "Chế Độ Bay (Float)", 0.8, Theme.Accent, function(n) floatMoveSpeed = n end, function(s)
+    floatEnabled = s
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if s and hrp then currentFloatHeight = hrp.Position.Y - 3.4 end
+    FloatExternalGui.Enabled = s
+end)
 
-local RewindLabel = Instance.new("TextLabel", RewindGroupFrame)
-RewindLabel.Size = UDim2.new(0.35, 0, 1, 0)
-RewindLabel.Position = UDim2.new(0, 10, 0, 0)
+-- Tua ngược vị trí
+local RewindCard = makeCard(Container1, 42)
+local RewindLabel = Instance.new("TextLabel", RewindCard)
+RewindLabel.Size = UDim2.new(0.42, 0, 1, 0)
+RewindLabel.Position = UDim2.new(0, 11, 0, 0)
 RewindLabel.BackgroundTransparency = 1
 RewindLabel.Font = Enum.Font.GothamMedium
 RewindLabel.TextSize = 11
-RewindLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-RewindLabel.Text = "Tua Ngược Vị Trí"
+RewindLabel.TextColor3 = Theme.Text
 RewindLabel.TextXAlignment = Enum.TextXAlignment.Left
+RewindLabel.Text = "Tua Ngược Vị Trí"
 
-local SavePosBtn = Instance.new("TextButton", RewindGroupFrame)
-SavePosBtn.Size = UDim2.new(0, 85, 0, 24)
-SavePosBtn.Position = UDim2.new(0.42, 0, 0.5, -12)
-SavePosBtn.BackgroundColor3 = Color3.fromRGB(20, 60, 140)
+local SavePosBtn = Instance.new("TextButton", RewindCard)
+SavePosBtn.Size = UDim2.new(0, 82, 0, 26)
+SavePosBtn.Position = UDim2.new(1, -172, 0.5, -13)
+SavePosBtn.BackgroundColor3 = Color3.fromRGB(0, 115, 200)
 SavePosBtn.Font = Enum.Font.GothamBold
 SavePosBtn.TextSize = 10
 SavePosBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-SavePosBtn.Text = "LƯU ĐỊA ĐIỂM"
-Instance.new("UICorner", SavePosBtn).CornerRadius = UDim.new(0, 4)
+SavePosBtn.Text = "LƯU VỊ TRÍ"
+addCorner(SavePosBtn, 6)
+addButtonFX(SavePosBtn, Color3.fromRGB(0, 140, 235), Color3.fromRGB(0, 115, 200), "Click")
 
-local TeleportBackBtn = Instance.new("TextButton", RewindGroupFrame)
-TeleportBackBtn.Size = UDim2.new(0, 75, 0, 24)
-TeleportBackBtn.Position = UDim2.new(1, -85, 0.5, -12)
-TeleportBackBtn.BackgroundColor3 = Color3.fromRGB(100, 30, 170)
+local TeleportBackBtn = Instance.new("TextButton", RewindCard)
+TeleportBackBtn.Size = UDim2.new(0, 80, 0, 26)
+TeleportBackBtn.Position = UDim2.new(1, -86, 0.5, -13)
+TeleportBackBtn.BackgroundColor3 = Color3.fromRGB(115, 55, 205)
 TeleportBackBtn.Font = Enum.Font.GothamBold
 TeleportBackBtn.TextSize = 10
 TeleportBackBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 TeleportBackBtn.Text = "QUAY LẠI"
-Instance.new("UICorner", TeleportBackBtn).CornerRadius = UDim.new(0, 4)
+addCorner(TeleportBackBtn, 6)
+addButtonFX(TeleportBackBtn, Color3.fromRGB(140, 75, 235), Color3.fromRGB(115, 55, 205), "Click")
 
 SavePosBtn.MouseButton1Click:Connect(function()
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if hrp then
         SavedLocation = hrp.CFrame
-        SavePosBtn.Text = "ĐÃ LƯU ✓"
         createNotification("Đã lưu tọa độ hiện tại!")
-        task.delay(1, function() SavePosBtn.Text = "LƯU ĐỊA ĐIỂM" end)
     end
 end)
-
 TeleportBackBtn.MouseButton1Click:Connect(function()
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
     if hrp and SavedLocation then
         hrp.CFrame = SavedLocation
         createNotification("Đã dịch chuyển về vị trí lưu!")
-    elseif not SavedLocation then
-        TeleportBackBtn.Text = "CHƯA LƯU!"
-        createNotification("Chưa có vị trí nào được lưu!")
-        task.delay(1, function() TeleportBackBtn.Text = "QUAY LẠI" end)
-    end
-end)
-
--- --- [3. XUẤT HỒN] ---
-local FreecamSpeedVal = 50
-local isFreecam = false
-
-local FreecamGroupFrame = Instance.new("Frame", Container1)
-FreecamGroupFrame.Size = UDim2.new(1, -5, 0, 40)
-FreecamGroupFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
-FreecamGroupFrame.BackgroundTransparency = 0.25
-Instance.new("UICorner", FreecamGroupFrame).CornerRadius = UDim.new(0, 6)
-local FreecamStroke = Instance.new("UIStroke", FreecamGroupFrame)
-FreecamStroke.Thickness = 1.2
-registerStroke(FreecamStroke)
-
-local FreecamLabel = Instance.new("TextLabel", FreecamGroupFrame)
-FreecamLabel.Size = UDim2.new(0, 130, 1, 0)
-FreecamLabel.Position = UDim2.new(0, 10, 0, 0)
-FreecamLabel.BackgroundTransparency = 1
-FreecamLabel.Font = Enum.Font.GothamMedium
-FreecamLabel.TextSize = 11
-FreecamLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-FreecamLabel.Text = "Xuất Hồn (Freecam)"
-FreecamLabel.TextXAlignment = Enum.TextXAlignment.Left
-
-local FreecamSpeedInput = Instance.new("TextBox", FreecamGroupFrame)
-FreecamSpeedInput.Size = UDim2.new(0, 50, 0, 22)
-FreecamSpeedInput.Position = UDim2.new(0.46, 0, 0.5, -11)
-FreecamSpeedInput.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-FreecamSpeedInput.TextColor3 = Color3.fromRGB(255, 255, 0)
-FreecamSpeedInput.Font = Enum.Font.GothamBold
-FreecamSpeedInput.TextSize = 11
-FreecamSpeedInput.Text = "50"
-Instance.new("UICorner", FreecamSpeedInput).CornerRadius = UDim.new(0, 4)
-
-FreecamSpeedInput.FocusLost:Connect(function()
-    local num = tonumber(FreecamSpeedInput.Text)
-    if num then FreecamSpeedVal = num end
-end)
-
-local FreecamToggleBtn = Instance.new("TextButton", FreecamGroupFrame)
-FreecamToggleBtn.Size = UDim2.new(0, 42, 0, 22)
-FreecamToggleBtn.Position = UDim2.new(1, -52, 0.5, -11)
-FreecamToggleBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
-FreecamToggleBtn.Text = ""
-Instance.new("UICorner", FreecamToggleBtn).CornerRadius = UDim.new(0, 11)
-
-local FreecamToggleInd = Instance.new("Frame", FreecamToggleBtn)
-FreecamToggleInd.Size = UDim2.new(0, 16, 0, 16)
-FreecamToggleInd.Position = UDim2.new(0, 3, 0.5, -8)
-FreecamToggleInd.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-Instance.new("UICorner", FreecamToggleInd).CornerRadius = UDim.new(0, 8)
-
-local autoStandEnabled, noclipEnabled, floatEnabled, respawnEnabled, espEnabled, playerEspEnabled = false, false, false, false, false, false
-local triggerOldFreecam
-
-FreecamToggleBtn.MouseButton1Click:Connect(function()
-    isFreecam = not isFreecam
-    if isFreecam then
-        FreecamToggleBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 110)
-        FreecamToggleInd:TweenPosition(UDim2.new(1, -19, 0.5, -8), "Out", "Quad", 0.15, true)
     else
-        FreecamToggleBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
-        FreecamToggleInd:TweenPosition(UDim2.new(0, 3, 0.5, -8), "Out", "Quad", 0.15, true)
-    end
-    triggerOldFreecam(isFreecam)
-end)
-
--- --- [4. BAY FLOAT FLOOR + TỐC ĐỘ BAY] ---
-local currentFloatHeight = 0
-local floatMoveSpeed = 0.8
-local isHoldingUp = false
-local isHoldingDown = false
-
-local FloatGroupFrame = Instance.new("Frame", Container1)
-FloatGroupFrame.Size = UDim2.new(1, -5, 0, 40)
-FloatGroupFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
-FloatGroupFrame.BackgroundTransparency = 0.25
-Instance.new("UICorner", FloatGroupFrame).CornerRadius = UDim.new(0, 6)
-local FloatGroupStroke = Instance.new("UIStroke", FloatGroupFrame)
-FloatGroupStroke.Thickness = 1.2
-registerStroke(FloatGroupStroke)
-
-local FloatGroupLabel = Instance.new("TextLabel", FloatGroupFrame)
-FloatGroupLabel.Size = UDim2.new(0.35, 0, 1, 0)
-FloatGroupLabel.Position = UDim2.new(0, 10, 0, 0)
-FloatGroupLabel.BackgroundTransparency = 1
-FloatGroupLabel.Font = Enum.Font.GothamMedium
-FloatGroupLabel.TextSize = 11
-FloatGroupLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-FloatGroupLabel.Text = "Chế Độ Bay (Float)"
-FloatGroupLabel.TextXAlignment = Enum.TextXAlignment.Left
-
-local FloatSpeedInput = Instance.new("TextBox", FloatGroupFrame)
-FloatSpeedInput.Size = UDim2.new(0, 50, 0, 22)
-FloatSpeedInput.Position = UDim2.new(0.42, 0, 0.5, -11)
-FloatSpeedInput.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-FloatSpeedInput.TextColor3 = Color3.fromRGB(0, 255, 150)
-FloatSpeedInput.Font = Enum.Font.GothamBold
-FloatSpeedInput.TextSize = 11
-FloatSpeedInput.Text = "0.8"
-FloatSpeedInput.PlaceholderText = "Tốc độ"
-Instance.new("UICorner", FloatSpeedInput).CornerRadius = UDim.new(0, 4)
-
-FloatSpeedInput.FocusLost:Connect(function()
-    local num = tonumber(FloatSpeedInput.Text)
-    if num then floatMoveSpeed = num end
-end)
-
-local FloatToggleBtn = Instance.new("TextButton", FloatGroupFrame)
-FloatToggleBtn.Size = UDim2.new(0, 42, 0, 22)
-FloatToggleBtn.Position = UDim2.new(1, -52, 0.5, -11)
-FloatToggleBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
-FloatToggleBtn.Text = ""
-Instance.new("UICorner", FloatToggleBtn).CornerRadius = UDim.new(0, 11)
-
-local FloatToggleInd = Instance.new("Frame", FloatToggleBtn)
-FloatToggleInd.Size = UDim2.new(0, 16, 0, 16)
-FloatToggleInd.Position = UDim2.new(0, 3, 0.5, -8)
-FloatToggleInd.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-Instance.new("UICorner", FloatToggleInd).CornerRadius = UDim.new(0, 8)
-
-FloatToggleBtn.MouseButton1Click:Connect(function()
-    floatEnabled = not floatEnabled
-    if floatEnabled then
-        FloatToggleBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 110)
-        FloatToggleInd:TweenPosition(UDim2.new(1, -19, 0.5, -8), "Out", "Quad", 0.15, true)
-        
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            currentFloatHeight = hrp.Position.Y - 3.4
-        end
-        FloatExternalGui.Enabled = true
-    else
-        FloatToggleBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
-        FloatToggleInd:TweenPosition(UDim2.new(0, 3, 0.5, -8), "Out", "Quad", 0.15, true)
-        FloatExternalGui.Enabled = false
+        createNotification("Chưa có vị trí nào được lưu!", "error")
     end
 end)
 
-task.spawn(function()
-    while true do
-        task.wait(0.03)
-        if floatEnabled then
-            if isHoldingUp then
-                currentFloatHeight = currentFloatHeight + floatMoveSpeed
-                local char = LocalPlayer.Character
-                if char and char:FindFirstChild("HumanoidRootPart") then
-                    char.HumanoidRootPart.CFrame = char.HumanoidRootPart.CFrame + Vector3.new(0, floatMoveSpeed, 0)
-                end
-            elseif isHoldingDown then
-                currentFloatHeight = currentFloatHeight - floatMoveSpeed
-            end
-        end
-    end
-end)
-
-ExtUpBtn.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        isHoldingUp = true
-    end
-end)
-
-ExtUpBtn.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        isHoldingUp = false
-    end
-end)
-
-ExtDownBtn.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        isHoldingDown = true
-    end
-end)
-
-ExtDownBtn.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        isHoldingDown = false
-    end
-end)
-
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed then return end
-    if input.KeyCode == Enum.KeyCode.Space and floatEnabled then
-        local char = LocalPlayer.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if hum then
-            currentFloatHeight = currentFloatHeight + hum.JumpPower * 0.15
-        end
-    end
-end)
-
--- --- CÁC CHỨC NĂNG PHỤ ---
-local AutoStandToggle = createFeatureToggle(Container1, "Tự Động Đứng Dậy (Chống Ngã)", function(s) autoStandEnabled = s end)
-local NoclipToggle    = createFeatureToggle(Container1, "Đi Xuyên Tường (Noclip)", function(s) noclipEnabled = s end)
-
-local RespawnToggle   = createFeatureToggle(Container2, "Hồi Sinh Ngay Tại Chỗ Chết", function(s) respawnEnabled = s end)
-local EspNpcToggle    = createFeatureToggle(Container2, "Bật Định Vị Sinh Vật / NPC", function(s) espEnabled = s end)
-local EspPlayerToggle = createFeatureToggle(Container2, "Bật Định Vị Người Chơi khác", function(s) playerEspEnabled = s end)
+createFeatureToggle(Container1, "Nhảy Vô Hạn (Infinite Jump)", function(s) infJumpEnabled = s end)
+createFeatureToggle(Container1, "Tự Động Đứng Dậy (Chống Ngã)", function(s) autoStandEnabled = s end)
+createFeatureToggle(Container1, "Đi Xuyên Tường (Noclip)", function(s) noclipEnabled = s end)
 
 -- ==========================================
--- 4. LOGIC ĐĂNG NHẬP & CHỌN THIẾT BỊ
+-- TAB 2: VISUALS / TP
+-- ==========================================
+createFeatureToggle(Container2, "Hồi Sinh Ngay Tại Chỗ Chết", function(s) respawnEnabled = s end)
+createFeatureToggle(Container2, "Định Vị Sinh Vật / NPC (ESP)", function(s) espEnabled = s end)
+createFeatureToggle(Container2, "Định Vị Người Chơi (ESP)", function(s) playerEspEnabled = s end)
+
+createFeatureToggle(Container2, "Sáng Toàn Phần (Fullbright)", function(s)
+    fullbrightEnabled = s
+    if s then
+        Lighting.Brightness = 2
+        Lighting.ClockTime = 14
+        Lighting.FogEnd = 100000
+        Lighting.GlobalShadows = false
+        Lighting.Ambient = Color3.fromRGB(178, 178, 178)
+        createNotification("Đã bật Fullbright!", "info")
+    else
+        Lighting.Brightness = OrigLighting.Brightness
+        Lighting.ClockTime = OrigLighting.ClockTime
+        Lighting.FogEnd = OrigLighting.FogEnd
+        Lighting.GlobalShadows = OrigLighting.GlobalShadows
+        Lighting.Ambient = OrigLighting.Ambient
+        createNotification("Đã khôi phục ánh sáng gốc.", "info")
+    end
+end)
+
+createInputToggle(Container2, "Góc Nhìn Camera (FOV)", 90, Theme.Accent2, function(n)
+    FovVal = math.clamp(n, 30, 120)
+end, function(s)
+    fovActive = s
+    local cam = Workspace.CurrentCamera
+    if not s and cam then cam.FieldOfView = 70 end
+end)
+
+createFeatureToggle(Container2, "Chống Kick AFK (Anti-AFK)", function(s)
+    antiAfkEnabled = s
+    createNotification(s and "Đã bật Anti-AFK!" or "Đã tắt Anti-AFK", "info")
+end)
+
+-- Dịch chuyển tới người chơi
+local TpCard = makeCard(Container2, 42)
+local TpInput = Instance.new("TextBox", TpCard)
+TpInput.Size = UDim2.new(1, -104, 0, 26)
+TpInput.Position = UDim2.new(0, 8, 0.5, -13)
+TpInput.BackgroundColor3 = Theme.Input
+TpInput.TextColor3 = Theme.Text
+TpInput.PlaceholderColor3 = Theme.Muted
+TpInput.PlaceholderText = "Nhập tên người chơi cần TP..."
+TpInput.Font = Enum.Font.Gotham
+TpInput.TextSize = 11
+TpInput.Text = ""
+TpInput.ClearTextOnFocus = false
+addCorner(TpInput, 6)
+
+local TpGoBtn = Instance.new("TextButton", TpCard)
+TpGoBtn.Size = UDim2.new(0, 84, 0, 26)
+TpGoBtn.Position = UDim2.new(1, -92, 0.5, -13)
+TpGoBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 220)
+TpGoBtn.Font = Enum.Font.GothamBold
+TpGoBtn.TextSize = 10
+TpGoBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+TpGoBtn.Text = "TP NGƯỜI CHƠI"
+addCorner(TpGoBtn, 6)
+addButtonFX(TpGoBtn, Color3.fromRGB(0, 175, 250), Color3.fromRGB(0, 150, 220), "Click")
+
+TpGoBtn.MouseButton1Click:Connect(function()
+    local q = TpInput.Text:lower()
+    if q == "" then createNotification("Hãy nhập tên người chơi!", "error") return end
+    local found = nil
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and (p.Name:lower():find(q, 1, true) or p.DisplayName:lower():find(q, 1, true)) then
+            found = p; break
+        end
+    end
+    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local targetHrp = found and found.Character and found.Character:FindFirstChild("HumanoidRootPart")
+    if myHrp and targetHrp then
+        myHrp.CFrame = targetHrp.CFrame + Vector3.new(0, 3, 0)
+        createNotification("Đã TP tới " .. found.DisplayName)
+    else
+        createNotification("Không tìm thấy người chơi phù hợp!", "error")
+    end
+end)
+
+-- ==========================================
+-- TAB 4: SETTINGS
+-- ==========================================
+createFeatureToggle(ContainerSettings, "Âm Thanh Khi Bấm (UI Sound)", function(s)
+    SoundEnabled = s
+end, true)
+
+createFeatureToggle(ContainerSettings, "Hiệu Ứng Viền Cầu Vồng (RGB)", function(s)
+    RGBEnabled = s
+    if not s then applyThemeAccent(Theme.Accent, Theme.Accent2) end
+end, true)
+
+-- Bộ chọn Theme nhanh
+local ThemeCard = makeCard(ContainerSettings, 58)
+local ThemeLbl = Instance.new("TextLabel", ThemeCard)
+ThemeLbl.Size = UDim2.new(1, -16, 0, 18)
+ThemeLbl.Position = UDim2.new(0, 11, 0, 4)
+ThemeLbl.BackgroundTransparency = 1
+ThemeLbl.Font = Enum.Font.GothamMedium
+ThemeLbl.TextSize = 10
+ThemeLbl.TextColor3 = Theme.Muted
+ThemeLbl.TextXAlignment = Enum.TextXAlignment.Left
+ThemeLbl.Text = "Màu Chủ Đạo Nhanh (tắt RGB để thấy rõ)"
+
+local ThemeRow = Instance.new("Frame", ThemeCard)
+ThemeRow.Size = UDim2.new(1, -18, 0, 26)
+ThemeRow.Position = UDim2.new(0, 9, 0, 26)
+ThemeRow.BackgroundTransparency = 1
+local ThemeLayout = Instance.new("UIListLayout", ThemeRow)
+ThemeLayout.FillDirection = Enum.FillDirection.Horizontal
+ThemeLayout.Padding = UDim.new(0, 6)
+
+local presetThemes = {
+    {Name = "Emerald", C1 = Color3.fromRGB(0, 235, 155), C2 = Color3.fromRGB(0, 170, 255)},
+    {Name = "Cyan",    C1 = Color3.fromRGB(0, 210, 255), C2 = Color3.fromRGB(80, 120, 255)},
+    {Name = "Purple",  C1 = Color3.fromRGB(180, 90, 255), C2 = Color3.fromRGB(255, 80, 180)},
+    {Name = "Crimson", C1 = Color3.fromRGB(255, 75, 95), C2 = Color3.fromRGB(255, 150, 50)},
+}
+
+for _, t in ipairs(presetThemes) do
+    local tb = Instance.new("TextButton", ThemeRow)
+    tb.Size = UDim2.new(0.25, -5, 1, 0)
+    tb.BackgroundColor3 = t.C1
+    tb.Text = t.Name
+    tb.Font = Enum.Font.GothamBold
+    tb.TextSize = 10
+    tb.TextColor3 = Color3.fromRGB(15, 18, 25)
+    addCorner(tb, 6)
+    addButtonFX(tb, nil, nil, "Click")
+    tb.MouseButton1Click:Connect(function()
+        RGBEnabled = false
+        applyThemeAccent(t.C1, t.C2)
+        createNotification("Đã đổi màu chủ đạo: " .. t.Name, "info")
+    end)
+end
+
+-- Nút Destroy HUB
+local DestroyCard = makeCard(ContainerSettings, 44)
+local DestroyBtn = Instance.new("TextButton", DestroyCard)
+DestroyBtn.Size = UDim2.new(1, -16, 0, 28)
+DestroyBtn.Position = UDim2.new(0, 8, 0.5, -14)
+DestroyBtn.BackgroundColor3 = Color3.fromRGB(185, 45, 58)
+DestroyBtn.Font = Enum.Font.GothamBold
+DestroyBtn.TextSize = 11
+DestroyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+DestroyBtn.Text = "✖ ĐÓNG HOÀN TOÀN MINHDUC HUB"
+addCorner(DestroyBtn, 6)
+addButtonFX(DestroyBtn, Color3.fromRGB(220, 60, 75), Color3.fromRGB(185, 45, 58), "Error")
+
+local floatPart = nil
+DestroyBtn.MouseButton1Click:Connect(function()
+    StopCameraView()
+    if triggerOldFreecam then pcall(function() triggerOldFreecam(false) end) end
+    if floatPart then floatPart:Destroy() floatPart = nil end
+    HubAlive = false
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj.Name == "EspHl" and obj:IsA("Highlight") then obj:Destroy() end
+    end
+    NotifyGui:Destroy()
+    FloatExternalGui:Destroy()
+    SoundContainer:Destroy()
+    ScreenGui:Destroy()
+end)
+
+-- ==========================================
+-- LOGIN & MỞ DASHBOARD
 -- ==========================================
 SubmitBtn.MouseButton1Click:Connect(function()
     local trimmedPass = string.match(PassInput.Text, "^%s*(.-)%s*$")
-    
     if trimmedPass == "MINHDUCHUB" then
+        playSound("Success", 0.35, 1.1)
         PassFrame.Visible = false
         DeviceFrame.Visible = true
     else
+        playSound("Error", 0.35, 0.9)
         PassInput.Text = ""
-        PassInput.PlaceholderText = "Mật khẩu sai!"
+        PassInput.PlaceholderText = "Mật khẩu sai! Thử lại..."
+        PassStroke.Color = Theme.Danger
+        task.delay(0.8, function()
+            if PassStroke and PassStroke.Parent then PassStroke.Color = Theme.Accent end
+        end)
     end
 end)
 
@@ -1441,30 +1567,21 @@ local function initDashboard(w, h)
     MainFrame.Position = UDim2.new(0.5, -w/2, 0.5, -h/2)
     ScreenGui.Enabled = true
     MainFrame.Visible = true
-    createNotification("MINHDUC HUB KHỞI ĐỘNG THÀNH CÔNG (v2.7)")
+    createNotification("MINHDUC HUB V3.0 sẵn sàng!")
 end
 
-PcBtn.MouseButton1Click:Connect(function() initDashboard(440, 260) end)
-MobileBtn.MouseButton1Click:Connect(function() initDashboard(320, 210) end)
-
-ToggleButton.MouseButton1Click:Connect(function()
-    if ScreenGui.Enabled then
-        MainFrame.Visible = not MainFrame.Visible
-    end
-end)
+PcBtn.MouseButton1Click:Connect(function() initDashboard(490, 305) end)
+MobileBtn.MouseButton1Click:Connect(function() initDashboard(345, 235) end)
 
 -- ==========================================
--- 5. XỬ LÝ CORE FREECAM & GIỮ TỐC ĐỘ NGUYÊN BẢN KHI CHẾT
+-- VÒNG LẶP CORE & TỐI ƯU HIỆU NĂNG
 -- ==========================================
-local freecamPart = nil
-local freecamCFrame = CFrame.new()
+local freecamPart, freecamCFrame = nil, CFrame.new()
 
 function triggerOldFreecam(state)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    
-    if state and hrp and hum then
+    if state and hrp then
         freecamCFrame = hrp.CFrame
         if not freecamPart then
             freecamPart = Instance.new("Part")
@@ -1479,185 +1596,254 @@ function triggerOldFreecam(state)
         hrp.Anchored = true
     else
         if hrp then hrp.Anchored = false end
-        Workspace.CurrentCamera.CameraSubject = char and char:FindFirstChildOfClass("Humanoid")
-        if freecamPart then
-            freecamPart:Destroy()
-            freecamPart = nil
-        end
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then Workspace.CurrentCamera.CameraSubject = hum end
+        if freecamPart then freecamPart:Destroy() freecamPart = nil end
     end
 end
 
--- VÒNG LẶP ÁP DỤNG TỐC ĐỘ LIÊN TỤC
-RunService.RenderStepped:Connect(function()
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    
-    if not isFreecam and hum and speedActive then
-        hum.WalkSpeed = SpeedVal
-    elseif not speedActive and hum then
-        hum.WalkSpeed = 16
-    end
-    
-    if isFreecam and freecamPart then
-        local camCFrame = Workspace.CurrentCamera.CFrame
-        local moveVector = Vector3.new(0, 0, 0)
-        
-        if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveVector = moveVector + camCFrame.LookVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveVector = moveVector - camCFrame.LookVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveVector = moveVector + camCFrame.RightVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveVector = moveVector - camCFrame.RightVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.E) then moveVector = moveVector + Vector3.new(0, 1, 0) end
-        if UserInputService:IsKeyDown(Enum.KeyCode.Q) then moveVector = moveVector - Vector3.new(0, 1, 0) end
-        
-        if hum and hum.MoveDirection.Magnitude > 0 and moveVector.Magnitude == 0 then
-            local joyDir = hum.MoveDirection
-            local forwardVector = camCFrame.LookVector
-            local rightVector = camCFrame.RightVector
-            local localMoveDrive = camCFrame:VectorToObjectSpace(joyDir)
-            moveVector = (forwardVector * -localMoveDrive.Z) + (rightVector * localMoveDrive.X)
+-- FPS & Online Players updater
+do
+    local lastUpdate = tick()
+    local frameCount = 0
+    RunService.RenderStepped:Connect(function()
+        if not HubAlive then return end
+        frameCount += 1
+        local now = tick()
+        if now - lastUpdate >= 1 then
+            FpsLabel.Text = "⚡ FPS: " .. math.floor(frameCount / (now - lastUpdate))
+            PlayersLabel.Text = "👥 Online: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers
+            frameCount = 0
+            lastUpdate = now
         end
-        
-        if moveVector.Magnitude > 0 then
-            freecamCFrame = freecamCFrame + (moveVector.Unit * (FreecamSpeedVal * 0.016))
-        end
-        
-        freecamPart.CFrame = freecamCFrame
-    end
-end)
 
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum and not isFreecam then
+            if speedActive then hum.WalkSpeed = SpeedVal end
+            if jumpActive then
+                hum.UseJumpPower = true
+                hum.JumpPower = JumpVal
+            end
+        end
+        if fovActive and Workspace.CurrentCamera then
+            Workspace.CurrentCamera.FieldOfView = FovVal
+        end
+
+        if isFreecam and freecamPart then
+            local camCF = Workspace.CurrentCamera.CFrame
+            local move = Vector3.zero
+            if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += camCF.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= camCF.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += camCF.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= camCF.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.E) then move += Vector3.new(0, 1, 0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Q) then move -= Vector3.new(0, 1, 0) end
+            if hum and hum.MoveDirection.Magnitude > 0 and move.Magnitude == 0 then
+                local localDir = camCF:VectorToObjectSpace(hum.MoveDirection)
+                move = (camCF.LookVector * -localDir.Z) + (camCF.RightVector * localDir.X)
+            end
+            if move.Magnitude > 0 then
+                freecamCFrame += move.Unit * (FreecamSpeedVal * 0.016)
+            end
+            freecamPart.CFrame = freecamCFrame
+        end
+    end)
+end
+
+-- Float hold movement
 task.spawn(function()
-    while true do
-        task.wait(1)
-        if autoStandEnabled and LocalPlayer.Character then
-            local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-            if hum and (hum.PlatformStand or hum.Sit or hum:GetState() == Enum.HumanoidStateType.Ragdoll) and not isFreecam then
-                hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-                hum.PlatformStand = false; hum.Sit = false
+    while HubAlive do
+        task.wait(0.03)
+        if floatEnabled then
+            if isHoldingUp then
+                currentFloatHeight += floatMoveSpeed
+                local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if hrp then hrp.CFrame += Vector3.new(0, floatMoveSpeed, 0) end
+            elseif isHoldingDown then
+                currentFloatHeight -= floatMoveSpeed
             end
         end
     end
 end)
 
+-- Infinite Jump
+UserInputService.JumpRequest:Connect(function()
+    if not HubAlive or not infJumpEnabled then return end
+    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+end)
+
+-- Anti-AFK
+LocalPlayer.Idled:Connect(function()
+    if HubAlive and antiAfkEnabled then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new())
+        end)
+    end
+end)
+
+-- Auto Stand
+task.spawn(function()
+    while HubAlive do
+        task.wait(0.8)
+        if autoStandEnabled and not isFreecam and LocalPlayer.Character then
+            local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hum and (hum.PlatformStand or hum.Sit or hum:GetState() == Enum.HumanoidStateType.Ragdoll) then
+                hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+                hum.PlatformStand = false
+                hum.Sit = false
+            end
+        end
+    end
+end)
+
+-- Noclip
 RunService.Stepped:Connect(function()
-    if noclipEnabled and LocalPlayer.Character and not isFreecam then
-        for _, part in pairs(LocalPlayer.Character:GetDescendants()) do
+    if HubAlive and noclipEnabled and not isFreecam and LocalPlayer.Character then
+        for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
             if part:IsA("BasePart") then part.CanCollide = false end
         end
     end
 end)
 
--- --- KHẮC PHỤC LỖI FLOAT & GIỮ TỐC ĐỘ KHI CHẾT/HỒI SINH ---
-local floatPart = nil
+-- Float platform
 RunService.Heartbeat:Connect(function()
+    if not HubAlive then return end
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-
     if not hrp or (hum and hum.Health <= 0) then
-        if floatPart then 
-            floatPart:Destroy() 
-            floatPart = nil 
-        end
+        if floatPart then floatPart:Destroy() floatPart = nil end
         return
     end
-
     if floatEnabled and not isFreecam then
-        if not floatPart or not floatPart.Parent then  
-            floatPart = Instance.new("Part")  
-            floatPart.Size = Vector3.new(5, 0.5, 5)  
-            floatPart.Transparency = 1 
+        if not floatPart or not floatPart.Parent then
+            floatPart = Instance.new("Part")
+            floatPart.Size = Vector3.new(5, 0.5, 5)
+            floatPart.Transparency = 1
             floatPart.Anchored = true
             floatPart.CanCollide = true
-            floatPart.Parent = workspace
+            floatPart.Parent = Workspace
             currentFloatHeight = hrp.Position.Y - 3.4
-        end  
-        
-        floatPart.CFrame = CFrame.new(hrp.Position.X, currentFloatHeight, hrp.Position.Z)  
-    else  
-        if floatPart then 
-            floatPart:Destroy() 
-            floatPart = nil 
         end
+        floatPart.CFrame = CFrame.new(hrp.Position.X, currentFloatHeight, hrp.Position.Z)
+    elseif floatPart then
+        floatPart:Destroy(); floatPart = nil
     end
 end)
 
+-- Respawn tại chỗ chết & khôi phục Speed/Jump
 local lastDeathPos = nil
 local function listenDeath(char)
     local hum = char:WaitForChild("Humanoid", 5)
     if hum then
-        hum.Died:Connect(function() 
-            if respawnEnabled and char:FindFirstChild("HumanoidRootPart") then 
-                lastDeathPos = char.HumanoidRootPart.CFrame 
-            end 
+        hum.Died:Connect(function()
+            if respawnEnabled and char:FindFirstChild("HumanoidRootPart") then
+                lastDeathPos = char.HumanoidRootPart.CFrame
+            end
         end)
     end
 end
-
 if LocalPlayer.Character then listenDeath(LocalPlayer.Character) end
-
--- TỰ ĐỘNG KHÔI PHỤC TỐC ĐỘ VÀ VỊ TRÍ CHẾT KHI HỒI SINH
 LocalPlayer.CharacterAdded:Connect(function(char)
     listenDeath(char)
-    
     local hum = char:WaitForChild("Humanoid", 5)
-    if hum and speedActive then
-        hum.WalkSpeed = SpeedVal
+    if hum then
+        if speedActive then hum.WalkSpeed = SpeedVal end
+        if jumpActive then hum.UseJumpPower = true; hum.JumpPower = JumpVal end
     end
-    
     if respawnEnabled and lastDeathPos then
-        task.wait(0.5)
+        task.wait(0.45)
         local hrp = char:WaitForChild("HumanoidRootPart", 5)
-        if hrp then 
-            hrp.CFrame = lastDeathPos 
+        if hrp then
+            hrp.CFrame = lastDeathPos
             createNotification("Đã hồi sinh tại điểm chết!")
         end
     end
 end)
 
-RunService.RenderStepped:Connect(function()
-    for _, obj in pairs(workspace:GetDescendants()) do
-        if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and obj ~= LocalPlayer.Character then
-            local isPlayer = Players:GetPlayerFromCharacter(obj)
-            if (espEnabled and not isPlayer) or (playerEspEnabled and isPlayer) then
-                if obj:FindFirstChild("HumanoidRootPart") then
+-- ESP tối ưu (chạy mỗi 0.5s thay vì mỗi frame)
+task.spawn(function()
+    while HubAlive do
+        if espEnabled or playerEspEnabled then
+            for _, obj in ipairs(Workspace:GetDescendants()) do
+                if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and obj ~= LocalPlayer.Character then
+                    local isPlayer = Players:GetPlayerFromCharacter(obj) ~= nil
+                    local shouldShow = (espEnabled and not isPlayer) or (playerEspEnabled and isPlayer)
                     local hl = obj:FindFirstChild("EspHl")
-                    if not hl then
-                        hl = Instance.new("Highlight", obj); hl.Name = "EspHl"
-                        hl.FillTransparency = 0.6; hl.OutlineTransparency = 0
-                        hl.FillColor = isPlayer and Color3.fromRGB(0, 150, 255) or Color3.fromRGB(255, 150, 0)
-                        hl.OutlineColor = hl.FillColor
+                    if shouldShow and obj:FindFirstChild("HumanoidRootPart") then
+                        if not hl then
+                            hl = Instance.new("Highlight", obj)
+                            hl.Name = "EspHl"
+                            hl.FillTransparency = 0.62
+                            hl.OutlineTransparency = 0
+                            hl.FillColor = isPlayer and Color3.fromRGB(0, 165, 255) or Color3.fromRGB(255, 160, 0)
+                            hl.OutlineColor = hl.FillColor
+                        end
+                    elseif hl then
+                        hl:Destroy()
                     end
                 end
-            else
-                local hl = obj:FindFirstChild("EspHl")
-                if hl then hl:Destroy() end
+            end
+        else
+            for _, obj in ipairs(Workspace:GetDescendants()) do
+                if obj.Name == "EspHl" and obj:IsA("Highlight") then
+                    obj:Destroy()
+                end
             end
         end
+        task.wait(0.5)
     end
 end)
 
 -- ==========================================
--- 6. HỆ THỐNG DRAG VÀ KÉO GIÃN KHUNG (RESIZE)
+-- DRAG (MAIN, FLOAT WIDGET, TOGGLE BUTTON) & RESIZE
 -- ==========================================
-local dragging, dragStart, startPos
-local isResizingGlobal = false 
+local function makeDraggable(dragHandle, targetFrame, onClickOnly)
+    local dragging, moved, dragStart, startPos = false, false, nil, nil
+    dragHandle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; moved = false
+            dragStart = input.Position
+            startPos = targetFrame.Position
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            if delta.Magnitude > 5 then moved = true end
+            targetFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            if not moved and onClickOnly then onClickOnly() end
+        end
+    end)
+end
 
-SideBar.InputBegan:Connect(function(input)
-    if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and not isResizingGlobal then
-        dragging = true
-        dragStart = input.Position
-        startPos = MainFrame.Position
+makeDraggable(SideBar, MainFrame)
+makeDraggable(TopHeader, MainFrame)
+makeDraggable(ExtFrame, ExtFrame)
+makeDraggable(ToggleButton, ToggleButton, function()
+    if ScreenGui.Enabled then
+        playSound("Click", 0.3, MainFrame.Visible and 0.9 or 1.15)
+        MainFrame.Visible = not MainFrame.Visible
     end
 end)
 
-local activeResizeHandle = nil
+-- Resize corners
+local isResizingGlobal, activeResizeHandle = false, nil
 local basePos, baseSize, startMousePos
 
 local corners = {
-    TopLeft = {Pos = UDim2.new(0, -2, 0, -2), Anchor = Vector2.new(0,0), FaceX = -1, FaceY = -1},
-    TopRight = {Pos = UDim2.new(1, 2, 0, -2), Anchor = Vector2.new(1,0), FaceX = 1, FaceY = -1},
-    BottomLeft = {Pos = UDim2.new(0, -2, 1, 2), Anchor = Vector2.new(0,1), FaceX = -1, FaceY = 1},
-    BottomRight = {Pos = UDim2.new(1, 2, 1, 2), Anchor = Vector2.new(1,1), FaceX = 1, FaceY = 1}
+    TopLeft     = {Pos = UDim2.new(0, -2, 0, -2), Anchor = Vector2.new(0,0), FaceX = -1, FaceY = -1},
+    TopRight    = {Pos = UDim2.new(1, 2, 0, -2),  Anchor = Vector2.new(1,0), FaceX = 1,  FaceY = -1},
+    BottomLeft  = {Pos = UDim2.new(0, -2, 1, 2),  Anchor = Vector2.new(0,1), FaceX = -1, FaceY = 1},
+    BottomRight = {Pos = UDim2.new(1, 2, 1, 2),   Anchor = Vector2.new(1,1), FaceX = 1,  FaceY = 1},
 }
 
 for name, info in pairs(corners) do
@@ -1667,72 +1853,35 @@ for name, info in pairs(corners) do
     handle.Position = info.Pos
     handle.AnchorPoint = info.Anchor
     handle.BackgroundColor3 = Color3.fromRGB(240, 245, 255)
-    handle.BackgroundTransparency = 0.25
+    handle.BackgroundTransparency = 0.35
     handle.BorderSizePixel = 0
     handle.ZIndex = 50
-    
-    local handleCorner = Instance.new("UICorner", handle)
-    handleCorner.CornerRadius = UDim.new(0, 4)
-    
-    local handleStroke = Instance.new("UIStroke", handle)
-    handleStroke.Color = Color3.fromRGB(255, 255, 255)
-    handleStroke.Thickness = 2
-    handleStroke.Transparency = 0.1
-    
+    addCorner(handle, 4)
     handle.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement then
-            handle.BackgroundTransparency = 0
-            handleStroke.Thickness = 3
-        end
-        
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             activeResizeHandle = info
             isResizingGlobal = true
-            dragging = false
             startMousePos = input.Position
             basePos = MainFrame.Position
             baseSize = MainFrame.Size
         end
     end)
-    
-    handle.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement then
-            handle.BackgroundTransparency = 0.25
-            handleStroke.Thickness = 2
-        end
-    end)
 end
 
 UserInputService.InputChanged:Connect(function(input)
-    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        local delta = input.Position - dragStart
-        MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-    end
-    
     if isResizingGlobal and activeResizeHandle and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        local mouseDelta = input.Position - startMousePos
-        
-        local deltaWidth = mouseDelta.X * activeResizeHandle.FaceX
-        local deltaHeight = mouseDelta.Y * activeResizeHandle.FaceY
-        
-        local newWidth = math.clamp(baseSize.X.Offset + deltaWidth, 260, 800)
-        local newHeight = math.clamp(baseSize.Y.Offset + deltaHeight, 160, 600)
-        
-        MainFrame.Size = UDim2.new(0, newWidth, 0, newHeight)
-        
-        local finalPosX = basePos.X.Offset
-        local finalPosY = basePos.Y.Offset
-        
-        if activeResizeHandle.FaceX == -1 then finalPosX = basePos.X.Offset - (newWidth - baseSize.X.Offset) end
-        if activeResizeHandle.FaceY == -1 then finalPosY = basePos.Y.Offset - (newHeight - baseSize.Y.Offset) end
-        
-        MainFrame.Position = UDim2.new(basePos.X.Scale, finalPosX, basePos.Y.Scale, finalPosY)
+        local delta = input.Position - startMousePos
+        local newW = math.clamp(baseSize.X.Offset + delta.X * activeResizeHandle.FaceX, 290, 820)
+        local newH = math.clamp(baseSize.Y.Offset + delta.Y * activeResizeHandle.FaceY, 190, 620)
+        MainFrame.Size = UDim2.new(0, newW, 0, newH)
+        local posX = basePos.X.Offset + (activeResizeHandle.FaceX == -1 and -(newW - baseSize.X.Offset) or 0)
+        local posY = basePos.Y.Offset + (activeResizeHandle.FaceY == -1 and -(newH - baseSize.Y.Offset) or 0)
+        MainFrame.Position = UDim2.new(basePos.X.Scale, posX, basePos.Y.Scale, posY)
     end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = false
         isResizingGlobal = false
         activeResizeHandle = nil
     end
