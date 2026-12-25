@@ -1,8 +1,8 @@
 -- ============================================================
--- MINHDUC HUB V3.2 PRO X DEX EXPLORER
+-- MINHDUC HUB V3.3 PRO X DEX EXPLORER
 -- Sửa lỗi >200 biến local | Fix icon khuôn mặt GUI mật khẩu (8443428287)
 -- Sửa padding viền trái | Ẩn màu khi bật RGB | Resize đứng im | Lưu cài đặt
--- Fix: Hiện đầy đủ Loading / Login / Dashboard (không còn kẹt vòng tròn)
+-- Mới: Ping ms | Phím tắt RightShift | Copy XYZ | Rejoin | Reset | Xóa nhanh nhạc
 -- Pass mặc định: MINHDUCHUB
 -- ============================================================
 
@@ -16,6 +16,8 @@ local Lighting = game:GetService("Lighting")
 local Debris = game:GetService("Debris")
 local HttpService = game:GetService("HttpService")
 local VirtualUser = game:GetService("VirtualUser")
+local TeleportService = game:GetService("TeleportService")
+local StatsService = game:GetService("Stats")
 local LocalPlayer = Players.LocalPlayer
 
 -- ==========================================
@@ -348,7 +350,7 @@ local function createNotification(text, kind)
 end
 
 -- ==========================================
--- PANEL ĐĂNG NHẬP (FIX ICON KHUÔN MẶT 8443428287) & CHỌN THIẾT BỊ
+-- PANEL ĐĂNG NHẬP (FIX TRIỆT ĐỂ ICON 8443428287) & CHỌN THIẾT BỊ
 -- ==========================================
 local PassGui = Instance.new("ScreenGui")
 PassGui.Name = "AdminLoginGUI"
@@ -356,8 +358,8 @@ PassGui.Enabled = false
 safeParentGui(PassGui, 1020)
 
 local PassFrame = Instance.new("Frame", PassGui)
-PassFrame.Size = UDim2.new(0, 290, 0, 218)
-PassFrame.Position = UDim2.new(0.5, -145, 0.5, -109)
+PassFrame.Size = UDim2.new(0, 290, 0, 222)
+PassFrame.Position = UDim2.new(0.5, -145, 0.5, -111)
 PassFrame.BackgroundColor3 = Theme.Bg
 PassFrame.BorderSizePixel = 0
 addCorner(PassFrame, 14)
@@ -367,23 +369,40 @@ local PassInput, SubmitBtn, DeviceFrame, PcBtn, MobileBtn
 do
 	local PassFaceIcon = Instance.new("ImageLabel", PassFrame)
 	PassFaceIcon.Name = "FaceIcon"
-	PassFaceIcon.Size = UDim2.new(0, 56, 0, 56)
-	PassFaceIcon.Position = UDim2.new(0.5, -28, 0, 14)
+	PassFaceIcon.Size = UDim2.new(0, 58, 0, 58)
+	PassFaceIcon.Position = UDim2.new(0.5, -29, 0, 14)
 	PassFaceIcon.BackgroundColor3 = Theme.Card
 	PassFaceIcon.BackgroundTransparency = 0
 	PassFaceIcon.BorderSizePixel = 0
 	PassFaceIcon.ImageTransparency = 0
 	PassFaceIcon.ZIndex = 5
-	PassFaceIcon.ScaleType = Enum.ScaleType.Fit
-	-- FIX: Dùng rbxthumb thay vì rbxassetid để tự động tải ảnh từ ID Decal / Face / Asset
-	-- Nếu 8443428287 là UserId tài khoản, đổi "type=Asset" thành "type=AvatarHeadShot"
-	PassFaceIcon.Image = "rbxthumb://type=Asset&id=8443428287&w=150&h=150"
-	addCorner(PassFaceIcon, 28)
-	addStroke(PassFaceIcon, 1.6, true, Theme.Accent, 0.15)
+	PassFaceIcon.ScaleType = Enum.ScaleType.Crop
+	addCorner(PassFaceIcon, 29)
+	addStroke(PassFaceIcon, 1.8, true, Theme.Accent, 0.1)
+
+	-- Tự động thử nhiều định dạng cho ID 8443428287; nếu vẫn lỗi sẽ fallback sang Avatar của bạn
+	task.spawn(function()
+		local candidates = {
+			"rbxthumb://type=AvatarHeadShot&id=8443428287&w=150&h=150",
+			"rbxthumb://type=Asset&id=8443428287&w=150&h=150",
+			"rbxassetid://8443428287",
+			"rbxthumb://type=AvatarHeadShot&id=" .. tostring(LocalPlayer.UserId) .. "&w=150&h=150",
+		}
+		for _, url in ipairs(candidates) do
+			if not PassFaceIcon or not PassFaceIcon.Parent then break end
+			PassFaceIcon.Image = url
+			local startWait = tick()
+			while tick() - startWait < 1.2 do
+				if not PassFaceIcon or not PassFaceIcon.Parent then return end
+				if PassFaceIcon.IsLoaded then return end
+				task.wait(0.1)
+			end
+		end
+	end)
 
 	local PassTitle = Instance.new("TextLabel", PassFrame)
 	PassTitle.Size = UDim2.new(1, 0, 0, 24)
-	PassTitle.Position = UDim2.new(0, 0, 0, 76)
+	PassTitle.Position = UDim2.new(0, 0, 0, 78)
 	PassTitle.BackgroundTransparency = 1
 	PassTitle.Font = Enum.Font.GothamBlack
 	PassTitle.TextColor3 = Theme.Text
@@ -392,29 +411,78 @@ do
 
 	local PassSub = Instance.new("TextLabel", PassFrame)
 	PassSub.Size = UDim2.new(1, 0, 0, 16)
-	PassSub.Position = UDim2.new(0, 0, 0, 100)
+	PassSub.Position = UDim2.new(0, 0, 0, 102)
 	PassSub.BackgroundTransparency = 1
 	PassSub.Font = Enum.Font.Gotham
 	PassSub.TextColor3 = Theme.Muted
 	PassSub.TextSize = 10
 	PassSub.Text = "by mi28egj"
 
-	PassInput = Instance.new("TextBox", PassFrame)
-	PassInput.Size = UDim2.new(0.86, 0, 0, 36)
-	PassInput.Position = UDim2.new(0.07, 0, 0, 124)
-	PassInput.BackgroundColor3 = Theme.Input
+	local PassInputHolder = Instance.new("Frame", PassFrame)
+	PassInputHolder.Size = UDim2.new(0.86, 0, 0, 36)
+	PassInputHolder.Position = UDim2.new(0.07, 0, 0, 126)
+	PassInputHolder.BackgroundColor3 = Theme.Input
+	PassInputHolder.BorderSizePixel = 0
+	addCorner(PassInputHolder, 8)
+	addStroke(PassInputHolder, 1, false, Color3.fromRGB(50, 56, 75), 0.3)
+
+	PassInput = Instance.new("TextBox", PassInputHolder)
+	PassInput.Size = UDim2.new(1, -40, 1, 0)
+	PassInput.Position = UDim2.new(0, 8, 0, 0)
+	PassInput.BackgroundTransparency = 1
 	PassInput.TextColor3 = Theme.Text
 	PassInput.PlaceholderColor3 = Theme.Muted
 	PassInput.Font = Enum.Font.GothamMedium
 	PassInput.TextSize = 12
 	PassInput.PlaceholderText = "Nhập mật khẩu..."
 	PassInput.Text = ""
-	addCorner(PassInput, 8)
-	addStroke(PassInput, 1, false, Color3.fromRGB(50, 56, 75), 0.3)
+	PassInput.ClearTextOnFocus = false
+
+	-- Nút ẩn/hiện mật khẩu
+	local EyeBtn = Instance.new("TextButton", PassInputHolder)
+	EyeBtn.Size = UDim2.new(0, 28, 0, 28)
+	EyeBtn.Position = UDim2.new(1, -32, 0.5, -14)
+	EyeBtn.BackgroundTransparency = 1
+	EyeBtn.Font = Enum.Font.GothamBold
+	EyeBtn.TextSize = 13
+	EyeBtn.TextColor3 = Theme.Muted
+	EyeBtn.Text = "👁"
+	local hiddenMask = false
+	local realPassText = ""
+	PassInput:GetPropertyChangedSignal("Text"):Connect(function()
+		if hiddenMask then
+			local cur = PassInput.Text
+			if #cur > #realPassText then
+				realPassText = realPassText .. cur:sub(#realPassText + 1)
+			elseif #cur < #realPassText then
+				realPassText = realPassText:sub(1, #cur)
+			end
+			if PassInput.Text ~= string.rep("•", #realPassText) then
+				PassInput.Text = string.rep("•", #realPassText)
+			end
+		else
+			realPassText = PassInput.Text
+		end
+	end)
+	EyeBtn.Activated:Connect(function()
+		playSound("Click", 0.2, 1.15)
+		hiddenMask = not hiddenMask
+		if hiddenMask then
+			EyeBtn.Text = "🙈"
+			PassInput.Text = string.rep("•", #realPassText)
+		else
+			EyeBtn.Text = "👁"
+			PassInput.Text = realPassText
+		end
+	end)
+	PassFrame:SetAttribute("RealPass", "")
+	PassInput:GetPropertyChangedSignal("Text"):Connect(function()
+		PassFrame:SetAttribute("RealPass", realPassText)
+	end)
 
 	SubmitBtn = Instance.new("TextButton", PassFrame)
 	SubmitBtn.Size = UDim2.new(0.86, 0, 0, 36)
-	SubmitBtn.Position = UDim2.new(0.07, 0, 0, 168)
+	SubmitBtn.Position = UDim2.new(0.07, 0, 0, 172)
 	SubmitBtn.BackgroundColor3 = Color3.fromRGB(0, 145, 220)
 	SubmitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	SubmitBtn.Font = Enum.Font.GothamBold
@@ -489,7 +557,7 @@ do
 	LoadingTitle.Font = Enum.Font.GothamBlack
 	LoadingTitle.TextColor3 = Theme.Text
 	LoadingTitle.TextSize = 18
-	LoadingTitle.Text = "MINHDUC HUB V3.2"
+	LoadingTitle.Text = "MINHDUC HUB V3.3"
 	addGradient(LoadingTitle, Theme.Accent, Theme.Accent2, 0)
 
 	local LoadingSub = Instance.new("TextLabel", LoadingFrame)
@@ -601,7 +669,7 @@ SideBar.BorderSizePixel = 0
 SideBar.ZIndex = 2
 addCorner(SideBar, 12)
 
-local FpsLabel, PlayersLabel, TabContainer
+local FpsLabel, PlayersLabel, PingLabel, TabContainer
 do
 	local SmoothPatch = Instance.new("Frame", SideBar)
 	SmoothPatch.Size = UDim2.new(0, 14, 1, 0)
@@ -620,8 +688,8 @@ do
 	SideDivider.ZIndex = 3
 
 	local BrandLabel = Instance.new("TextLabel", SideBar)
-	BrandLabel.Size = UDim2.new(1, -10, 0, 26)
-	BrandLabel.Position = UDim2.new(0, 8, 0, 8)
+	BrandLabel.Size = UDim2.new(1, -10, 0, 24)
+	BrandLabel.Position = UDim2.new(0, 8, 0, 6)
 	BrandLabel.BackgroundTransparency = 1
 	BrandLabel.Font = Enum.Font.GothamBlack
 	BrandLabel.TextColor3 = Theme.Accent
@@ -632,19 +700,19 @@ do
 	registerAccent(BrandLabel, "TextColor3")
 
 	local SubBrand = Instance.new("TextLabel", SideBar)
-	SubBrand.Size = UDim2.new(1, -10, 0, 14)
-	SubBrand.Position = UDim2.new(0, 8, 0, 29)
+	SubBrand.Size = UDim2.new(1, -10, 0, 13)
+	SubBrand.Position = UDim2.new(0, 8, 0, 26)
 	SubBrand.BackgroundTransparency = 1
 	SubBrand.Font = Enum.Font.GothamMedium
 	SubBrand.TextColor3 = Theme.Muted
 	SubBrand.TextSize = 9
 	SubBrand.TextXAlignment = Enum.TextXAlignment.Left
-	SubBrand.Text = "v3.2 • Pro Edition"
+	SubBrand.Text = "v3.3 • Pro Edition"
 	SubBrand.ZIndex = 3
 
 	local InfoStatsFrame = Instance.new("Frame", SideBar)
-	InfoStatsFrame.Size = UDim2.new(1, -14, 0, 44)
-	InfoStatsFrame.Position = UDim2.new(0, 7, 0, 46)
+	InfoStatsFrame.Size = UDim2.new(1, -14, 0, 56)
+	InfoStatsFrame.Position = UDim2.new(0, 7, 0, 42)
 	InfoStatsFrame.BackgroundColor3 = Theme.Card
 	InfoStatsFrame.BackgroundTransparency = 0.15
 	InfoStatsFrame.ZIndex = 3
@@ -652,7 +720,7 @@ do
 	addStroke(InfoStatsFrame, 1, true, nil, 0.35)
 
 	FpsLabel = Instance.new("TextLabel", InfoStatsFrame)
-	FpsLabel.Size = UDim2.new(1, -10, 0, 18)
+	FpsLabel.Size = UDim2.new(1, -10, 0, 16)
 	FpsLabel.Position = UDim2.new(0, 8, 0, 4)
 	FpsLabel.BackgroundTransparency = 1
 	FpsLabel.Font = Enum.Font.GothamBold
@@ -664,8 +732,8 @@ do
 	registerAccent(FpsLabel, "TextColor3")
 
 	PlayersLabel = Instance.new("TextLabel", InfoStatsFrame)
-	PlayersLabel.Size = UDim2.new(1, -10, 0, 18)
-	PlayersLabel.Position = UDim2.new(0, 8, 0, 22)
+	PlayersLabel.Size = UDim2.new(1, -10, 0, 16)
+	PlayersLabel.Position = UDim2.new(0, 8, 0, 20)
 	PlayersLabel.BackgroundTransparency = 1
 	PlayersLabel.Font = Enum.Font.GothamBold
 	PlayersLabel.TextSize = 10
@@ -674,9 +742,20 @@ do
 	PlayersLabel.Text = "👥 Online: 1/1"
 	PlayersLabel.ZIndex = 4
 
+	PingLabel = Instance.new("TextLabel", InfoStatsFrame)
+	PingLabel.Size = UDim2.new(1, -10, 0, 16)
+	PingLabel.Position = UDim2.new(0, 8, 0, 36)
+	PingLabel.BackgroundTransparency = 1
+	PingLabel.Font = Enum.Font.GothamBold
+	PingLabel.TextSize = 10
+	PingLabel.TextColor3 = Theme.Accent2
+	PingLabel.TextXAlignment = Enum.TextXAlignment.Left
+	PingLabel.Text = "📶 Ping: -- ms"
+	PingLabel.ZIndex = 4
+
 	TabContainer = Instance.new("ScrollingFrame", SideBar)
-	TabContainer.Size = UDim2.new(1, -12, 1, -102)
-	TabContainer.Position = UDim2.new(0, 6, 0, 96)
+	TabContainer.Size = UDim2.new(1, -12, 1, -110)
+	TabContainer.Position = UDim2.new(0, 6, 0, 104)
 	TabContainer.BackgroundTransparency = 1
 	TabContainer.BorderSizePixel = 0
 	TabContainer.ScrollBarThickness = 2
@@ -1520,6 +1599,41 @@ do
 		end
 	end)
 
+	-- Mới: Sao chép tọa độ hiện tại
+	local CoordCard = makeCard(Container1, 40)
+	local CoordLbl = Instance.new("TextLabel", CoordCard)
+	CoordLbl.Size = UDim2.new(1, -110, 1, 0)
+	CoordLbl.Position = UDim2.new(0, 11, 0, 0)
+	CoordLbl.BackgroundTransparency = 1
+	CoordLbl.Font = Enum.Font.GothamMedium
+	CoordLbl.TextSize = 11
+	CoordLbl.TextColor3 = Theme.Text
+	CoordLbl.TextXAlignment = Enum.TextXAlignment.Left
+	CoordLbl.Text = "Sao Chép Tọa Độ XYZ"
+
+	local CopyCoordBtn = Instance.new("TextButton", CoordCard)
+	CopyCoordBtn.Size = UDim2.new(0, 88, 0, 26)
+	CopyCoordBtn.Position = UDim2.new(1, -96, 0.5, -13)
+	CopyCoordBtn.BackgroundColor3 = Color3.fromRGB(0, 155, 115)
+	CopyCoordBtn.Font = Enum.Font.GothamBold
+	CopyCoordBtn.TextSize = 10
+	CopyCoordBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	CopyCoordBtn.Text = "📋 COPY XYZ"
+	addCorner(CopyCoordBtn, 6)
+	addButtonFX(CopyCoordBtn, Color3.fromRGB(0, 185, 135), Color3.fromRGB(0, 155, 115), "Success")
+	CopyCoordBtn.Activated:Connect(function()
+		local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if not hrp then createNotification("Không tìm thấy nhân vật!", "error") return end
+		local p = hrp.Position
+		local txt = string.format("%.1f, %.1f, %.1f", p.X, p.Y, p.Z)
+		if setclipboard then
+			setclipboard(txt)
+			createNotification("Đã copy XYZ: " .. txt, "info")
+		else
+			createNotification("XYZ: " .. txt, "info")
+		end
+	end)
+
 	createFeatureToggle(Container1, "Nhảy Vô Hạn (Infinite Jump)", function(s) State.infJumpEnabled = s end)
 	createFeatureToggle(Container1, "Tự Động Đứng Dậy (Chống Ngã)", function(s) State.autoStandEnabled = s end)
 	createFeatureToggle(Container1, "Đi Xuyên Tường (Noclip)", function(s) State.noclipEnabled = s end)
@@ -1640,7 +1754,7 @@ do
 	MusicInputLbl.Text = "Nhập ID âm thanh Roblox (ví dụ: 1848354536)"
 
 	local MusicIdBox = Instance.new("TextBox", MusicInputCard)
-	MusicIdBox.Size = UDim2.new(1, -16, 0, 28)
+	MusicIdBox.Size = UDim2.new(1, -48, 0, 28)
 	MusicIdBox.Position = UDim2.new(0, 8, 0, 28)
 	MusicIdBox.BackgroundColor3 = Theme.Input
 	MusicIdBox.TextColor3 = Theme.Text
@@ -1651,6 +1765,22 @@ do
 	MusicIdBox.Text = SaveData.MusicId or ""
 	MusicIdBox.ClearTextOnFocus = false
 	addCorner(MusicIdBox, 6)
+
+	local ClearMusicBtn = Instance.new("TextButton", MusicInputCard)
+	ClearMusicBtn.Size = UDim2.new(0, 28, 0, 28)
+	ClearMusicBtn.Position = UDim2.new(1, -36, 0, 28)
+	ClearMusicBtn.BackgroundColor3 = Theme.Input
+	ClearMusicBtn.Font = Enum.Font.GothamBold
+	ClearMusicBtn.TextSize = 12
+	ClearMusicBtn.TextColor3 = Theme.Danger
+	ClearMusicBtn.Text = "✕"
+	addCorner(ClearMusicBtn, 6)
+	addButtonFX(ClearMusicBtn, Theme.CardHover, Theme.Input, "Click")
+	ClearMusicBtn.Activated:Connect(function()
+		MusicIdBox.Text = ""
+		SaveData.MusicId = ""
+		writeSaveFile()
+	end)
 
 	local MusicCtrlCard = makeCard(ContainerMusic, 44)
 	local MusicPlayBtn = Instance.new("TextButton", MusicCtrlCard)
@@ -1732,13 +1862,21 @@ do
 		end
 		SaveData.MusicId = id
 		writeSaveFile()
+		MusicStatusLabel.Text = "🎵 Đang tải ID: " .. id .. "..."
 		pcall(function()
 			MusicSound:Stop()
 			MusicSound.SoundId = "rbxassetid://" .. id
 			MusicSound.TimePosition = 0
 			MusicSound:Play()
 		end)
-		MusicStatusLabel.Text = "🎵 Đang phát ID: " .. id
+		task.delay(2, function()
+			if not MusicStatusLabel or not MusicStatusLabel.Parent then return end
+			if MusicSound.SoundId == "rbxassetid://" .. id and not MusicSound.IsLoaded then
+				MusicStatusLabel.Text = "🎵 Không tải được ID: " .. id .. " (bị chặn/sai)"
+			elseif MusicSound.SoundId == "rbxassetid://" .. id and MusicSound.IsPlaying then
+				MusicStatusLabel.Text = "🎵 Đang phát ID: " .. id
+			end
+		end)
 		createNotification("Đang phát nhạc ID: " .. id)
 	end
 
@@ -1758,7 +1896,7 @@ do
 end
 
 -- ==========================================
--- TAB 5: SETTINGS (LƯU TIẾN TRÌNH & ẨN MÀU KHI BẬT RGB)
+-- TAB 5: SETTINGS (LƯU TIẾN TRÌNH, REJOIN, RESET, ĐÓNG HUB)
 -- ==========================================
 local floatPart = nil
 do
@@ -1826,6 +1964,58 @@ do
 		end)
 	end
 
+	-- Mới: Rejoin / Reset Nhân Vật / Đặt Lại Cửa Sổ
+	local UtilCard = makeCard(ContainerSettings, 44)
+	local ResetCharBtn = Instance.new("TextButton", UtilCard)
+	ResetCharBtn.Size = UDim2.new(0.33, -6, 0, 28)
+	ResetCharBtn.Position = UDim2.new(0, 6, 0.5, -14)
+	ResetCharBtn.BackgroundColor3 = Color3.fromRGB(195, 130, 0)
+	ResetCharBtn.Font = Enum.Font.GothamBold
+	ResetCharBtn.TextSize = 10
+	ResetCharBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	ResetCharBtn.Text = "🔄 Reset"
+	addCorner(ResetCharBtn, 6)
+	addButtonFX(ResetCharBtn, Color3.fromRGB(220, 150, 0), Color3.fromRGB(195, 130, 0), "Click")
+	ResetCharBtn.Activated:Connect(function()
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then hum.Health = 0 end
+	end)
+
+	local RejoinBtn = Instance.new("TextButton", UtilCard)
+	RejoinBtn.Size = UDim2.new(0.33, -6, 0, 28)
+	RejoinBtn.Position = UDim2.new(0.33, 3, 0.5, -14)
+	RejoinBtn.BackgroundColor3 = Color3.fromRGB(0, 135, 215)
+	RejoinBtn.Font = Enum.Font.GothamBold
+	RejoinBtn.TextSize = 10
+	RejoinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	RejoinBtn.Text = "🔁 Rejoin"
+	addCorner(RejoinBtn, 6)
+	addButtonFX(RejoinBtn, Color3.fromRGB(0, 160, 245), Color3.fromRGB(0, 135, 215), "Info")
+	RejoinBtn.Activated:Connect(function()
+		createNotification("Đang kết nối lại server...", "info")
+		pcall(function()
+			TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+		end)
+	end)
+
+	local CenterWinBtn = Instance.new("TextButton", UtilCard)
+	CenterWinBtn.Size = UDim2.new(0.34, -8, 0, 28)
+	CenterWinBtn.Position = UDim2.new(0.66, 2, 0.5, -14)
+	CenterWinBtn.BackgroundColor3 = Color3.fromRGB(95, 65, 200)
+	CenterWinBtn.Font = Enum.Font.GothamBold
+	CenterWinBtn.TextSize = 10
+	CenterWinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	CenterWinBtn.Text = "⌖ Căn giữa"
+	addCorner(CenterWinBtn, 6)
+	addButtonFX(CenterWinBtn, Color3.fromRGB(120, 85, 230), Color3.fromRGB(95, 65, 200), "Click")
+	CenterWinBtn.Activated:Connect(function()
+		MainFrame.Size = UDim2.new(0, 490, 0, 315)
+		MainFrame.Position = UDim2.new(0.5, -245, 0.5, -157)
+		SaveData.WinW, SaveData.WinH, SaveData.WinX, SaveData.WinY = nil, nil, nil, nil
+		writeSaveFile()
+		createNotification("Đã đặt lại vị trí & kích thước HUB.", "info")
+	end)
+
 	local DestroyCard = makeCard(ContainerSettings, 44)
 	local DestroyBtn = Instance.new("TextButton", DestroyCard)
 	DestroyBtn.Size = UDim2.new(1, -16, 0, 28)
@@ -1859,7 +2049,9 @@ end
 -- ==========================================
 do
 	local function tryLogin()
-		local trimmedPass = string.match(PassInput.Text or "", "^%s*(.-)%s*$")
+		local rawPass = PassFrame:GetAttribute("RealPass")
+		if rawPass == nil or rawPass == "" then rawPass = PassInput.Text end
+		local trimmedPass = string.match(rawPass or "", "^%s*(.-)%s*$")
 		if trimmedPass == "MINHDUCHUB" then
 			playSound("Success", 0.35, 1.1)
 			PassFrame.Visible = false
@@ -1867,6 +2059,7 @@ do
 		else
 			playSound("Error", 0.35, 0.9)
 			PassInput.Text = ""
+			PassFrame:SetAttribute("RealPass", "")
 			PassInput.PlaceholderText = "Mật khẩu sai! Thử lại..."
 			PassStroke.Color = Theme.Danger
 			task.delay(0.8, function()
@@ -1899,13 +2092,24 @@ do
 		if LoadedFromSave then
 			createNotification("Đã khôi phục cài đặt đã lưu!")
 		else
-			createNotification("MINHDUC HUB V3.2 sẵn sàng!")
+			createNotification("MINHDUC HUB V3.3 sẵn sàng! (RightShift ẩn/hiện)")
 		end
 	end
 
 	PcBtn.Activated:Connect(function() initDashboard(490, 315) end)
 	MobileBtn.Activated:Connect(function() initDashboard(350, 240) end)
 end
+
+-- ==========================================
+-- PHÍM TẮT ẨN / HIỆN HUB (RIGHT SHIFT)
+-- ==========================================
+UserInputService.InputBegan:Connect(function(input, gp)
+	if gp or not HubAlive or not ScreenGui.Enabled then return end
+	if input.KeyCode == Enum.KeyCode.RightShift then
+		playSound("Click", 0.25, MainFrame.Visible and 0.9 or 1.15)
+		MainFrame.Visible = not MainFrame.Visible
+	end
+end)
 
 -- ==========================================
 -- VÒNG LẶP CORE & TỐI ƯU HIỆU NĂNG
@@ -1946,6 +2150,10 @@ do
 		if now - lastUpdate >= 1 then
 			FpsLabel.Text = "⚡ FPS: " .. math.floor(frameCount / (now - lastUpdate))
 			PlayersLabel.Text = "👥 Online: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers
+			local okPing, pingStr = pcall(function()
+				return math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue())
+			end)
+			PingLabel.Text = "📶 Ping: " .. (okPing and (pingStr .. " ms") or "-- ms")
 			frameCount = 0
 			lastUpdate = now
 		end
