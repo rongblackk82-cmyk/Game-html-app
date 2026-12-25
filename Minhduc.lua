@@ -1,6 +1,6 @@
 -- ============================================================
 -- MINHDUC HUB V3.2 PRO X DEX EXPLORER
--- Sửa lỗi >200 biến local | Thêm icon khuôn mặt GUI mật khẩu (8443428287)
+-- Sửa lỗi >200 biến local | Fix icon khuôn mặt GUI mật khẩu (8443428287)
 -- Sửa padding viền trái | Ẩn màu khi bật RGB | Resize đứng im | Lưu cài đặt
 -- Fix: Hiện đầy đủ Loading / Login / Dashboard (không còn kẹt vòng tròn)
 -- Pass mặc định: MINHDUCHUB
@@ -348,7 +348,7 @@ local function createNotification(text, kind)
 end
 
 -- ==========================================
--- PANEL ĐĂNG NHẬP (CÓ ICON KHUÔN MẶT 8443428287) & CHỌN THIẾT BỊ
+-- PANEL ĐĂNG NHẬP (FIX ICON KHUÔN MẶT 8443428287) & CHỌN THIẾT BỊ
 -- ==========================================
 local PassGui = Instance.new("ScreenGui")
 PassGui.Name = "AdminLoginGUI"
@@ -370,9 +370,14 @@ do
 	PassFaceIcon.Size = UDim2.new(0, 56, 0, 56)
 	PassFaceIcon.Position = UDim2.new(0.5, -28, 0, 14)
 	PassFaceIcon.BackgroundColor3 = Theme.Card
+	PassFaceIcon.BackgroundTransparency = 0
 	PassFaceIcon.BorderSizePixel = 0
-	PassFaceIcon.Image = "rbxassetid://8443428287"
-	PassFaceIcon.ScaleType = Enum.ScaleType.Crop
+	PassFaceIcon.ImageTransparency = 0
+	PassFaceIcon.ZIndex = 5
+	PassFaceIcon.ScaleType = Enum.ScaleType.Fit
+	-- FIX: Dùng rbxthumb thay vì rbxassetid để tự động tải ảnh từ ID Decal / Face / Asset
+	-- Nếu 8443428287 là UserId tài khoản, đổi "type=Asset" thành "type=AvatarHeadShot"
+	PassFaceIcon.Image = "rbxthumb://type=Asset&id=8443428287&w=150&h=150"
 	addCorner(PassFaceIcon, 28)
 	addStroke(PassFaceIcon, 1.6, true, Theme.Accent, 0.15)
 
@@ -392,7 +397,7 @@ do
 	PassSub.Font = Enum.Font.Gotham
 	PassSub.TextColor3 = Theme.Muted
 	PassSub.TextSize = 10
-	PassSub.Text = "Nhập mật khẩu truy cập để tiếp tục"
+	PassSub.Text = "by mi28egj"
 
 	PassInput = Instance.new("TextBox", PassFrame)
 	PassInput.Size = UDim2.new(0.86, 0, 0, 36)
