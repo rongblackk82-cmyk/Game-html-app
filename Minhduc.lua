@@ -383,7 +383,7 @@ do
 	PassTitle.Font = Enum.Font.GothamBlack
 	PassTitle.TextColor3 = Theme.Text
 	PassTitle.TextSize = 14
-	PassTitle.Text = "🔐 XÁC THỰC MINHDUC HUB"
+	PassTitle.Text = "vui lòng nhập mật khẩu"
 
 	local PassSub = Instance.new("TextLabel", PassFrame)
 	PassSub.Size = UDim2.new(1, 0, 0, 16)
@@ -622,7 +622,7 @@ do
 	BrandLabel.TextColor3 = Theme.Accent
 	BrandLabel.TextSize = 13
 	BrandLabel.TextXAlignment = Enum.TextXAlignment.Left
-	BrandLabel.Text = "MINHDUC HUB"
+	BrandLabel.Text = "BY MINHDUC"
 	BrandLabel.ZIndex = 3
 	registerAccent(BrandLabel, "TextColor3")
 
