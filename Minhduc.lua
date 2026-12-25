@@ -1,14 +1,13 @@
 -- ============================================================
--- MINHDUC HUB V3.5 AURORA GLASS X DEX EXPLORER
--- Sửa triệt để lỗi đơ/không bấm được, lỗi lưu công tắc & mật khẩu
--- Thay đổi V3.5:
---   [FIX] Hết đơ/lag: bỏ quét Workspace:GetDescendants() mỗi 0.5s khi tắt ESP
---   [FIX] Cache BasePart cho Noclip (không quét mỗi frame), dừng tween Equalizer khi tắt nhạc
---   [FIX] Tự dọn bản HUB cũ nếu chạy lại script & không kẹt kéo/resize/Loading
---   [FIX] Không tự bật Freecam khi mới vào lại (tránh neo cứng nhân vật)
---   [FIX] Lưu/khôi phục chống lỗi mọi executor (getgenv, BOM, readfile-first, SwitchRegistry)
---   [FIX] Mật khẩu chỉ cần CHỨA "MINHDUCHUB" (có dấu cách hoặc chữ thường đều đúng)
---   [UI]  Khung kính 2 lớp outer glow, Header Strip, Switch phát sáng, báo pass trực tiếp
+-- MINHDUC HUB V3.6 DELTA SMOOTH & SINGLE-INSTANCE X DEX PRO
+-- Tối ưu chạy mượt trên Delta Mobile/PC & chỉ giữ lại 1 bản duy nhất
+-- Thay đổi V3.6:
+--   [SINGLE] RUN_TOKEN + while sweep xóa TOÀN BỘ bản trùng khi bấm nhiều lần
+--   [SINGLE] Ngắt sạch mọi RBXScriptConnection, part tạm & ESP khi chạy lại / đóng
+--   [DELTA]  Cache char/hum/hrp, dirty-check Speed/Jump/FOV/Noclip/Float
+--   [DELTA]  Tự nghỉ FPS/Ping/RGB/Equalizer khi thu nhỏ HUB, Freecam dùng dt thật
+--   [DELTA]  DEX RenderFolder chia lô & tìm kiếm BFS không gọi game:GetDescendants()
+--   [KEEP]   Lưu/khôi phục JSON + getgenv() + SwitchRegistry + pass chứa MINHDUCHUB
 -- Pass mặc định: chỉ cần chứa MINHDUCHUB
 -- ============================================================
 
@@ -26,25 +25,186 @@ local TeleportService = game:GetService("TeleportService")
 local StatsService = game:GetService("Stats")
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
--- Dọn sạch bản chạy trước nếu người dùng execute lại script (tránh đè GUI & đơ game)
+-- ============================================================
+-- QUẢN LÝ PHIÊN & CHỐNG TRÙNG TUYỆT ĐỐI (SINGLE-INSTANCE V3.6)
+-- ============================================================
+local Runtime = {
+	token = "",
+	alive = true,
+	env = nil,
+	conns = {},
+	guis = {},
+	tempParts = {},
+	activeEsp = {},
+	cleanedCount = 0,
+	hadPrevCleanup = false,
+	screenGui = nil,
+	mainFrame = nil,
+	loadingGui = nil,
+	dexCleanup = nil,
+	char = nil,
+	hum = nil,
+	hrp = nil,
+}
 do
-	local env = (typeof and typeof(getgenv) == "function" and getgenv()) or (type and type(getgenv) == "function" and getgenv()) or nil
+	local okGuid, guid = pcall(function() return HttpService:GenerateGUID(false) end)
+	Runtime.token = (okGuid and guid and guid ~= "") and guid or (tostring(tick()) .. "_" .. tostring(math.random(100000, 999999)))
+
+	pcall(function()
+		if (typeof and typeof(getgenv) == "function") or (type and type(getgenv) == "function") then
+			Runtime.env = getgenv()
+		end
+	end)
+
+	local env = Runtime.env
+	-- Gọi cleanup của mọi bản cũ (ưu tiên cả getgenv và _G)
 	if env and type(env.MinhDucHub_Cleanup) == "function" then
+		Runtime.hadPrevCleanup = true
 		pcall(env.MinhDucHub_Cleanup)
 	end
+	if _G and type(_G.MinhDucHub_Cleanup) == "function" and (not env or _G.MinhDucHub_Cleanup ~= env.MinhDucHub_Cleanup) then
+		Runtime.hadPrevCleanup = true
+		pcall(_G.MinhDucHub_Cleanup)
+	end
+
+	-- Dọn sạch part tạm & ESP Highlight còn sót từ bản cũ
+	local function purgeMap(tbl)
+		if type(tbl) ~= "table" then return end
+		for k, v in pairs(tbl) do
+			if typeof and typeof(v) == "Instance" then
+				pcall(function() v:Destroy() end)
+			end
+			tbl[k] = nil
+		end
+	end
+	if env then
+		purgeMap(env.MinhDucHub_TempParts)
+		purgeMap(env.MinhDucHub_ActiveEsp)
+	end
+	if _G then
+		purgeMap(_G.MinhDucHub_TempParts)
+		purgeMap(_G.MinhDucHub_ActiveEsp)
+	end
+
+	-- Vòng lặp while quét sạch MỌI bản GUI trùng (kể cả bấm Execute 5-10 lần liên tiếp)
 	local guiNames = {"ModernDashboardHUB", "AdminLoginGUI", "MinhDucHubLoading", "HubNotificationSystem", "FloatControllerExternal", "MinhDucHubSounds"}
 	local roots = {CoreGui}
-	pcall(function() if gethui then table.insert(roots, gethui()) end end)
+	pcall(function()
+		if gethui then
+			local h = gethui()
+			if h and h ~= CoreGui then table.insert(roots, h) end
+		end
+	end)
 	pcall(function()
 		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
 		if pg then table.insert(roots, pg) end
 	end)
 	for _, root in ipairs(roots) do
 		for _, gName in ipairs(guiNames) do
-			local old = root:FindFirstChild(gName)
-			if old then pcall(function() old:Destroy() end) end
+			local guard = 0
+			while guard < 40 do
+				local okFind, old = pcall(function() return root:FindFirstChild(gName) end)
+				if not okFind or not old then break end
+				guard += 1
+				Runtime.cleanedCount += 1
+				pcall(function() old:Destroy() end)
+				if old.Parent == root then
+					-- Fallback nếu instance chưa detach kịp
+					pcall(function() old.Parent = nil end)
+					break
+				end
+			end
 		end
 	end
+
+	-- Nếu phát hiện bản cũ vừa bị xóa, quét nhẹ EspHl trên nhân vật người chơi
+	if Runtime.cleanedCount > 0 or Runtime.hadPrevCleanup then
+		pcall(function()
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p.Character then
+					local hl = p.Character:FindFirstChild("EspHl")
+					if hl then pcall(function() hl:Destroy() end) end
+				end
+			end
+		end)
+	end
+
+	-- Đóng dấu RunToken hiện tại ngay lập tức để vô hiệu hóa mọi bản đang chạy dở
+	if env then
+		env.MinhDucHub_RunId = Runtime.token
+		env.MinhDucHub_TempParts = Runtime.tempParts
+		env.MinhDucHub_ActiveEsp = Runtime.activeEsp
+	end
+	if _G then
+		_G.MinhDucHub_RunId = Runtime.token
+		_G.MinhDucHub_TempParts = Runtime.tempParts
+		_G.MinhDucHub_ActiveEsp = Runtime.activeEsp
+	end
+
+	Runtime.isCurrent = function()
+		if not Runtime.alive then return false end
+		if Runtime.env and Runtime.env.MinhDucHub_RunId ~= Runtime.token then return false end
+		if _G and _G.MinhDucHub_RunId ~= Runtime.token then return false end
+		return true
+	end
+
+	Runtime.trackConn = function(conn)
+		if conn then table.insert(Runtime.conns, conn) end
+		return conn
+	end
+
+	Runtime.trackPart = function(part)
+		if part then Runtime.tempParts[part] = part end
+		return part
+	end
+
+	Runtime.disconnectAll = function()
+		for i = #Runtime.conns, 1, -1 do
+			local c = Runtime.conns[i]
+			if c then pcall(function() c:Disconnect() end) end
+			Runtime.conns[i] = nil
+		end
+	end
+
+	Runtime.destroyGuis = function()
+		for i = #Runtime.guis, 1, -1 do
+			local g = Runtime.guis[i]
+			if g then pcall(function() g:Destroy() end) end
+			Runtime.guis[i] = nil
+		end
+	end
+
+	-- Đăng ký cleanup sớm ngay từ đầu: nếu user bấm Execute lần 2 trong lúc đang tạo GUI thì bản 1 vẫn tự dọn sạch
+	local function earlyCleanup()
+		Runtime.alive = false
+		if Runtime.dexCleanup then pcall(Runtime.dexCleanup) end
+		Runtime.disconnectAll()
+		for k, p in pairs(Runtime.tempParts) do
+			if p then pcall(function() p:Destroy() end) end
+			Runtime.tempParts[k] = nil
+		end
+		for k, hl in pairs(Runtime.activeEsp) do
+			if hl then pcall(function() hl:Destroy() end) end
+			Runtime.activeEsp[k] = nil
+		end
+		Runtime.destroyGuis()
+	end
+	if env then env.MinhDucHub_Cleanup = earlyCleanup end
+	if _G then _G.MinhDucHub_Cleanup = earlyCleanup end
+
+	Runtime.refreshChar = function(c)
+		local char = c or LocalPlayer.Character
+		Runtime.char = char
+		if char then
+			Runtime.hum = char:FindFirstChildOfClass("Humanoid")
+			Runtime.hrp = char:FindFirstChild("HumanoidRootPart")
+		else
+			Runtime.hum = nil
+			Runtime.hrp = nil
+		end
+		return Runtime.char, Runtime.hum, Runtime.hrp
+	end
+	Runtime.refreshChar(LocalPlayer.Character)
 end
 
 -- ==========================================
@@ -113,7 +273,7 @@ local function cloneBoolTable(src)
 end
 
 local SaveData = {
-	Version = "3.5",
+	Version = "3.6",
 	SaveEnabled = false,
 	SoundEnabled = true,
 	RGBEnabled = true,
@@ -159,7 +319,7 @@ local function applyDecodedConfig(decoded)
 		end
 	end
 
-	-- Khôi phục toàn bộ bảng công tắc tính năng (tương thích file V3.3, V3.4, V3.5)
+	-- Khôi phục toàn bộ bảng công tắc tính năng (tương thích file V3.3 - V3.6)
 	if type(decoded.Toggles) == "table" then
 		for k in pairs(DEFAULT_TOGGLES) do
 			if decoded.Toggles[k] ~= nil then
@@ -250,7 +410,7 @@ local function countActiveFeatures()
 end
 
 local function syncStateToSaveData()
-	SaveData.Version = "3.5"
+	SaveData.Version = "3.6"
 	SaveData.SpeedVal = State.SpeedVal
 	SaveData.JumpVal = State.JumpVal
 	SaveData.FovVal = State.FovVal
@@ -389,6 +549,7 @@ local function safeParentGui(gui, displayOrder)
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.DisplayOrder = displayOrder or 999
 	pcall(function() gui.IgnoreGuiInset = true end)
+	pcall(function() gui:SetAttribute("RunToken", Runtime.token) end)
 	local ok = pcall(function()
 		if gethui then
 			gui.Parent = gethui()
@@ -403,17 +564,20 @@ local function safeParentGui(gui, displayOrder)
 		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5)
 		if pg then gui.Parent = pg end
 	end
+	table.insert(Runtime.guis, gui)
 end
 
 local SoundContainer = Instance.new("Folder")
 SoundContainer.Name = "MinhDucHubSounds"
+pcall(function() SoundContainer:SetAttribute("RunToken", Runtime.token) end)
 pcall(function() SoundContainer.Parent = CoreGui end)
 if not SoundContainer.Parent then
 	pcall(function() SoundContainer.Parent = LocalPlayer:WaitForChild("PlayerGui", 5) end)
 end
+table.insert(Runtime.guis, SoundContainer)
 
 local function playSound(kind, volume, pitch)
-	if not SoundEnabled or not HubAlive then return end
+	if not SoundEnabled or not Runtime.isCurrent() then return end
 	local s = Instance.new("Sound")
 	s.SoundId = SoundIds[kind] or SoundIds.Click
 	s.Volume = volume or 0.32
@@ -494,9 +658,12 @@ end
 
 task.spawn(function()
 	local hue = 0
-	while HubAlive do
-		if RGBEnabled then
-			hue = (hue + 0.004) % 1
+	while Runtime.isCurrent() do
+		local mf = Runtime.mainFrame
+		local sg = Runtime.screenGui
+		local shouldAnimate = RGBEnabled and (not sg or not sg.Enabled or (mf and mf.Visible))
+		if shouldAnimate then
+			hue = (hue + 0.007) % 1
 			local color = Color3.fromHSV(hue, 0.78, 0.96)
 			for i = #AllStrokes, 1, -1 do
 				local stroke = AllStrokes[i]
@@ -506,8 +673,10 @@ task.spawn(function()
 					table.remove(AllStrokes, i)
 				end
 			end
+			task.wait(0.08)
+		else
+			task.wait(0.28)
 		end
-		task.wait(0.05)
 	end
 end)
 
@@ -766,7 +935,7 @@ do
 	PassTitle.Font = Enum.Font.GothamBlack
 	PassTitle.TextColor3 = Theme.Text
 	PassTitle.TextSize = 15
-	PassTitle.Text = "MINHDUC HUB V3.5"
+	PassTitle.Text = "MINHDUC HUB V3.6"
 
 	local PassSub = Instance.new("TextLabel", PassFrame)
 	PassSub.Size = UDim2.new(1, -24, 0, 16)
@@ -961,6 +1130,7 @@ do
 	local LoadingGui = Instance.new("ScreenGui")
 	LoadingGui.Name = "MinhDucHubLoading"
 	safeParentGui(LoadingGui, 1040)
+	Runtime.loadingGui = LoadingGui
 
 	local LoadingFrame = Instance.new("Frame", LoadingGui)
 	LoadingFrame.Size = UDim2.new(0, 332, 0, 156)
@@ -981,7 +1151,7 @@ do
 	LoadingTitle.Font = Enum.Font.GothamBlack
 	LoadingTitle.TextColor3 = Theme.Text
 	LoadingTitle.TextSize = 19
-	LoadingTitle.Text = "MINHDUC HUB V3.5"
+	LoadingTitle.Text = "MINHDUC HUB V3.6"
 	addGradient(LoadingTitle, Theme.Accent, Theme.Accent2, 0, true)
 
 	local LoadingEdition = Instance.new("TextLabel", LoadingFrame)
@@ -991,7 +1161,7 @@ do
 	LoadingEdition.Font = Enum.Font.GothamBold
 	LoadingEdition.TextColor3 = Theme.Accent
 	LoadingEdition.TextSize = 9
-	LoadingEdition.Text = "AURORA GLASS • ANTI-LAG & DEX PRO"
+	LoadingEdition.Text = "DELTA SMOOTH • SINGLE INSTANCE • DEX PRO"
 	registerAccent(LoadingEdition, "TextColor3")
 
 	local LoadingSub = Instance.new("TextLabel", LoadingFrame)
@@ -1001,7 +1171,7 @@ do
 	LoadingSub.Font = Enum.Font.GothamMedium
 	LoadingSub.TextColor3 = Theme.Muted
 	LoadingSub.TextSize = 11
-	LoadingSub.Text = "Đang khởi tạo hệ thống..."
+	LoadingSub.Text = (Runtime.cleanedCount > 0 or Runtime.hadPrevCleanup) and "Đã dọn bản cũ • Chỉ giữ 1 bản duy nhất..." or "Đang khởi tạo hệ thống..."
 
 	local BarBackground = Instance.new("Frame", LoadingFrame)
 	BarBackground.Size = UDim2.new(0.84, 0, 0, 8)
@@ -1021,13 +1191,13 @@ do
 		pcall(function()
 			local restoredCount = countActiveFeatures()
 			local steps = {
-				{pct = 30, msg = "Đang nạp giao diện Aurora Glass V3.5..."},
-				{pct = 62, msg = "Đang tối ưu vòng lặp chống lag..."},
-				{pct = 86, msg = LoadedFromSave and ("Khôi phục " .. restoredCount .. " công tắc đã lưu...") or "Đang tích hợp DEX Explorer Pro..."},
+				{pct = 32, msg = (Runtime.cleanedCount > 0 or Runtime.hadPrevCleanup) and "Đã xóa bản trùng • Giữ 1 bản..." or "Đang nạp Delta Smooth V3.6..."},
+				{pct = 64, msg = "Đang tối ưu vòng lặp chống lag..."},
+				{pct = 88, msg = LoadedFromSave and ("Khôi phục " .. restoredCount .. " công tắc đã lưu...") or "Đang tích hợp DEX Explorer Pro..."},
 				{pct = 100, msg = "Sẵn sàng! Đang mở đăng nhập..."},
 			}
-			for i = 2, 100, 2 do
-				if not HubAlive then break end
+			for i = 4, 100, 4 do
+				if not Runtime.isCurrent() then break end
 				for _, s in ipairs(steps) do
 					if i <= s.pct then
 						LoadingSub.Text = s.msg .. " (" .. i .. "%)"
@@ -1038,9 +1208,9 @@ do
 				task.wait(0.01)
 			end
 		end)
-		task.wait(0.08)
-		pcall(function() if LoadingGui then LoadingGui:Destroy() end end)
-		if HubAlive and PassGui then
+		task.wait(0.05)
+		pcall(function() if LoadingGui and LoadingGui.Parent then LoadingGui:Destroy() end end)
+		if Runtime.isCurrent() and PassGui and PassGui.Parent then
 			PassGui.Enabled = true
 			popInFrame(PassFrame, 0.92)
 		end
@@ -1099,6 +1269,8 @@ MainFrame.Visible = false
 MainFrame.ClipsDescendants = true
 MainFrame.ZIndex = 5
 MainFrame.Parent = ScreenGui
+Runtime.screenGui = ScreenGui
+Runtime.mainFrame = MainFrame
 addCorner(MainFrame, 15)
 addStroke(MainFrame, 1.6, true, nil, 0.14)
 addGlassBevel(MainFrame, 15)
@@ -1181,7 +1353,7 @@ do
 	SubBrand.TextColor3 = Theme.Accent
 	SubBrand.TextSize = 9
 	SubBrand.TextXAlignment = Enum.TextXAlignment.Left
-	SubBrand.Text = "v3.5 • Aurora Glass"
+	SubBrand.Text = "v3.6 • Delta Smooth"
 	SubBrand.ZIndex = 3
 	registerAccent(SubBrand, "TextColor3")
 
@@ -1588,10 +1760,15 @@ do
 		end
 	end
 
+	local function getDebugKey(inst)
+		local okId, id = pcall(function() return inst:GetDebugId() end)
+		return (okId and id) or inst.Name
+	end
+
 	local function CreateItemRow(child)
 		if child.Name == "ModernDashboardHUB" or child.Name == "MinhDucHubSounds" or child == SelectionHighlight then return nil end
 		local row = Instance.new("Frame")
-		row.Name = pcall(function() return child:GetDebugId() end) and child:GetDebugId() or child.Name
+		row.Name = getDebugKey(child)
 		row.Size = UDim2.new(1, -4, 0, 27)
 		row.BackgroundColor3 = (SelectedObject == child) and Color3.fromRGB(0, 110, 210) or Theme.Card
 		row.BorderSizePixel = 0
@@ -1637,28 +1814,40 @@ do
 		return row
 	end
 
+	local renderToken, searchToken = 0, 0
+
 	RenderFolder = function(targetParent)
+		renderToken += 1
+		searchToken += 1
+		local myToken = renderToken
 		CurrentFolder = targetParent
 		PathText.Text = "📁 " .. targetParent:GetFullName()
-		if ChildAddedConn then ChildAddedConn:Disconnect() end
-		if ChildRemovedConn then ChildRemovedConn:Disconnect() end
+		if ChildAddedConn then ChildAddedConn:Disconnect() ChildAddedConn = nil end
+		if ChildRemovedConn then ChildRemovedConn:Disconnect() ChildRemovedConn = nil end
 		for _, item in ipairs(ScrollList:GetChildren()) do
 			if item:IsA("Frame") or item:IsA("TextButton") then item:Destroy() end
 		end
-		for _, child in ipairs(targetParent:GetChildren()) do
-			CreateItemRow(child)
-		end
 		UpdateActionButtons(SelectedObject)
 
+		local children = targetParent:GetChildren()
+		task.spawn(function()
+			for i, child in ipairs(children) do
+				if myToken ~= renderToken or not Runtime.isCurrent() then return end
+				CreateItemRow(child)
+				if i % 35 == 0 then task.wait() end
+			end
+		end)
+
 		ChildAddedConn = targetParent.ChildAdded:Connect(function(child)
+			if not Runtime.isCurrent() then return end
 			if SearchBox.Text == "" and MainFrame.Visible and ContainerWorld.Visible then
 				CreateItemRow(child)
 			end
 		end)
 		ChildRemovedConn = targetParent.ChildRemoved:Connect(function(child)
+			if not Runtime.isCurrent() then return end
 			if MainFrame.Visible and ContainerWorld.Visible then
-				local id = pcall(function() return child:GetDebugId() end) and child:GetDebugId() or child.Name
-				local row = ScrollList:FindFirstChild(id)
+				local row = ScrollList:FindFirstChild(getDebugKey(child))
 				if row then
 					if SelectedObject == child then SelectedObject = nil UpdateActionButtons(nil) end
 					row:Destroy()
@@ -1668,43 +1857,76 @@ do
 	end
 
 	SearchBox.FocusLost:Connect(function()
+		if not Runtime.isCurrent() then return end
 		if SearchBox.Text == "" then RenderFolder(CurrentFolder) return end
-		if ChildAddedConn then ChildAddedConn:Disconnect() end
-		if ChildRemovedConn then ChildRemovedConn:Disconnect() end
+		renderToken += 1
+		searchToken += 1
+		local mySearch = searchToken
+		if ChildAddedConn then ChildAddedConn:Disconnect() ChildAddedConn = nil end
+		if ChildRemovedConn then ChildRemovedConn:Disconnect() ChildRemovedConn = nil end
 		local query = SearchBox.Text:lower()
 		for _, item in ipairs(ScrollList:GetChildren()) do
 			if item:IsA("Frame") or item:IsA("TextButton") then item:Destroy() end
 		end
-		PathText.Text = "🔍 KQ: " .. query
-		local count = 0
-		for _, obj in ipairs(game:GetDescendants()) do
-			if count >= 120 then break end
-			if obj.Name:lower():find(query, 1, true) then
-				count += 1
-				local row = Instance.new("Frame", ScrollList)
-				row.Size = UDim2.new(1, -4, 0, 26)
-				row.BackgroundColor3 = Theme.Card
-				row.BorderSizePixel = 0
-				addCorner(row, 6)
-				local btn = Instance.new("TextButton", row)
-				btn.Size = UDim2.new(1, 0, 1, 0)
-				btn.BackgroundTransparency = 1
-				btn.TextColor3 = Theme.Text
-				btn.Text = " 📄 " .. obj:GetFullName() .. " [" .. obj.ClassName .. "]"
-				btn.TextXAlignment = Enum.TextXAlignment.Left
-				btn.Font = Enum.Font.GothamMedium
-				btn.TextSize = 10
-				btn.TextTruncate = Enum.TextTruncate.AtEnd
-				btn.Activated:Connect(function()
-					playSound("Click", 0.24, 1.15)
-					if SelectedBtn and SelectedBtn.Parent then SelectedBtn.BackgroundColor3 = Theme.Card end
-					SelectedObject = obj
-					SelectedBtn = row
-					row.BackgroundColor3 = Color3.fromRGB(0, 110, 210)
-					UpdateActionButtons(obj)
-				end)
+		PathText.Text = "🔍 Đang tìm: " .. query
+
+		-- Quét BFS chia lô theo service (KHÔNG gọi game:GetDescendants() để tránh đơ Delta mobile)
+		task.spawn(function()
+			local queue = {Workspace, Players, Lighting, game:GetService("ReplicatedStorage")}
+			pcall(function() table.insert(queue, game:GetService("StarterGui")) end)
+			pcall(function() table.insert(queue, game:GetService("StarterPack")) end)
+			local head, count, scanned = 1, 0, 0
+			local maxResults, maxScanned = 100, 5000
+			while head <= #queue and count < maxResults and scanned < maxScanned do
+				if mySearch ~= searchToken or not Runtime.isCurrent() then return end
+				local current = queue[head]
+				head += 1
+				local okChildren, kids = pcall(function() return current:GetChildren() end)
+				if okChildren and kids then
+					for _, obj in ipairs(kids) do
+						scanned += 1
+						if obj.Name ~= "ModernDashboardHUB" and obj.Name ~= "MinhDucHubSounds" then
+							if obj.Name:lower():find(query, 1, true) then
+								count += 1
+								local row = Instance.new("Frame", ScrollList)
+								row.Size = UDim2.new(1, -4, 0, 26)
+								row.BackgroundColor3 = Theme.Card
+								row.BorderSizePixel = 0
+								addCorner(row, 6)
+								local btn = Instance.new("TextButton", row)
+								btn.Size = UDim2.new(1, 0, 1, 0)
+								btn.BackgroundTransparency = 1
+								btn.TextColor3 = Theme.Text
+								btn.Text = " 📄 " .. obj:GetFullName() .. " [" .. obj.ClassName .. "]"
+								btn.TextXAlignment = Enum.TextXAlignment.Left
+								btn.Font = Enum.Font.GothamMedium
+								btn.TextSize = 10
+								btn.TextTruncate = Enum.TextTruncate.AtEnd
+								btn.Activated:Connect(function()
+									playSound("Click", 0.24, 1.15)
+									if SelectedBtn and SelectedBtn.Parent then SelectedBtn.BackgroundColor3 = Theme.Card end
+									SelectedObject = obj
+									SelectedBtn = row
+									row.BackgroundColor3 = Color3.fromRGB(0, 110, 210)
+									UpdateActionButtons(obj)
+								end)
+								if count >= maxResults then break end
+							end
+							if #queue < maxScanned then
+								table.insert(queue, obj)
+							end
+						end
+						if scanned % 200 == 0 then
+							task.wait()
+							if mySearch ~= searchToken or not Runtime.isCurrent() then return end
+						end
+					end
+				end
 			end
-		end
+			if mySearch == searchToken and Runtime.isCurrent() then
+				PathText.Text = "🔍 KQ (" .. count .. "): " .. query
+			end
+		end)
 	end)
 
 	BackBtn.Activated:Connect(function()
@@ -1811,6 +2033,12 @@ do
 			end
 		end)
 	end)
+
+	Runtime.dexCleanup = function()
+		if ChildAddedConn then ChildAddedConn:Disconnect() ChildAddedConn = nil end
+		if ChildRemovedConn then ChildRemovedConn:Disconnect() ChildRemovedConn = nil end
+		if StopCameraView then pcall(StopCameraView) end
+	end
 end
 
 -- ==========================================
@@ -2460,15 +2688,16 @@ do
 	end
 	task.spawn(function()
 		local wasPlaying = false
-		while HubAlive do
-			if MusicSound.IsPlaying then
+		while Runtime.isCurrent() do
+			local visible = (not Runtime.mainFrame) or Runtime.mainFrame.Visible
+			if MusicSound.IsPlaying and visible then
 				wasPlaying = true
 				for _, bar in ipairs(eqBars) do
 					if bar and bar.Parent then
-						TweenService:Create(bar, TweenInfo.new(0.16), {Size = UDim2.new(0, 5, 0, math.random(6, 22))}):Play()
+						TweenService:Create(bar, TweenInfo.new(0.18), {Size = UDim2.new(0, 5, 0, math.random(6, 22))}):Play()
 					end
 				end
-				task.wait(0.18)
+				task.wait(0.22)
 			else
 				if wasPlaying then
 					wasPlaying = false
@@ -2478,7 +2707,7 @@ do
 						end
 					end
 				end
-				task.wait(0.45)
+				task.wait(0.55)
 			end
 		end
 	end)
@@ -2874,7 +3103,7 @@ do
 	addCorner(DestroyBtn, 6)
 	addButtonFX(DestroyBtn, Color3.fromRGB(220, 60, 75), Color3.fromRGB(185, 45, 58), "Error")
 
-	local EspHighlights = {}
+	local EspHighlights = Runtime.activeEsp
 	local function clearAllEsp()
 		for model, hl in pairs(EspHighlights) do
 			if hl and hl.Parent then pcall(function() hl:Destroy() end) end
@@ -2883,14 +3112,21 @@ do
 	end
 
 	local function shutdownHub()
-		if not HubAlive then return end
+		if not Runtime.alive and not HubAlive then return end
+		Runtime.alive = false
 		HubAlive = false
 		State.isHoldingUp = false
 		State.isHoldingDown = false
 		isResizingGlobal = false
+		if Runtime.dexCleanup then pcall(Runtime.dexCleanup) end
 		if StopCameraView then pcall(StopCameraView) end
 		if triggerOldFreecam then pcall(function() triggerOldFreecam(false) end) end
 		if floatPart then pcall(function() floatPart:Destroy() end) floatPart = nil end
+		for k, p in pairs(Runtime.tempParts) do
+			if p then pcall(function() p:Destroy() end) end
+			Runtime.tempParts[k] = nil
+		end
+		Runtime.disconnectAll()
 		pcall(function() MusicSound:Stop() end)
 		pcall(function() applyFullbright(false) end)
 		clearAllEsp()
@@ -2898,15 +3134,25 @@ do
 		pcall(function() if FloatExternalGui then FloatExternalGui:Destroy() end end)
 		pcall(function() if SoundContainer then SoundContainer:Destroy() end end)
 		pcall(function() if PassGui then PassGui:Destroy() end end)
+		pcall(function() if Runtime.loadingGui then Runtime.loadingGui:Destroy() end end)
 		pcall(function() if ScreenGui then ScreenGui:Destroy() end end)
+		Runtime.destroyGuis()
+		-- Chỉ xóa hook cleanup nếu vẫn là phiên hiện tại (tránh bản cũ xóa nhầm hook của bản mới)
+		if Runtime.env and Runtime.env.MinhDucHub_RunId == Runtime.token then
+			Runtime.env.MinhDucHub_Cleanup = nil
+		end
+		if _G and _G.MinhDucHub_RunId == Runtime.token then
+			_G.MinhDucHub_Cleanup = nil
+		end
 	end
-	if FileIO.env then
-		FileIO.env.MinhDucHub_Cleanup = shutdownHub
+	if Runtime.isCurrent() then
+		if Runtime.env then Runtime.env.MinhDucHub_Cleanup = shutdownHub end
+		if _G then _G.MinhDucHub_Cleanup = shutdownHub end
 	end
 
 	DestroyBtn.Activated:Connect(shutdownHub)
 
-	-- Xuất hàm dọn ESP cho vòng lặp phía dưới thông qua _G nội bộ
+	-- Xuất hàm dọn ESP cho vòng lặp phía dưới
 	FileIO.clearEsp = clearAllEsp
 	FileIO.espMap = EspHighlights
 end
@@ -2989,6 +3235,7 @@ do
 	PassInput.FocusLost:Connect(function(enterPressed) if enterPressed then tryLogin() end end)
 
 	local function initDashboard(defaultW, defaultH)
+		if not Runtime.isCurrent() then return end
 		if PassGui then PassGui:Destroy() end
 		local cam = Workspace.CurrentCamera
 		local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
@@ -3009,11 +3256,14 @@ do
 		popInFrame(MainFrame, 0.93)
 		applyRestoredFeatures()
 
+		if Runtime.cleanedCount > 0 or Runtime.hadPrevCleanup then
+			createNotification("Đã xóa bản cũ • Chỉ giữ lại 1 bản duy nhất!", "info")
+		end
 		if LoadedFromSave then
 			local n = countActiveFeatures()
 			createNotification("Đã khôi phục " .. n .. " công tắc & cài đặt đã lưu!")
 		else
-			createNotification("MINHDUC HUB V3.5 sẵn sàng! (RightShift ẩn/hiện)")
+			createNotification("MINHDUC HUB V3.6 sẵn sàng! (RightShift ẩn/hiện)")
 		end
 	end
 
@@ -3024,14 +3274,14 @@ end
 -- ==========================================
 -- PHÍM TẮT ẨN / HIỆN HUB (RIGHT SHIFT)
 -- ==========================================
-UserInputService.InputBegan:Connect(function(input, gp)
-	if gp or not HubAlive or not ScreenGui.Enabled then return end
+Runtime.trackConn(UserInputService.InputBegan:Connect(function(input, gp)
+	if gp or not Runtime.isCurrent() or not ScreenGui.Enabled then return end
 	if input.KeyCode == Enum.KeyCode.RightShift then
 		playSound("Click", 0.25, MainFrame.Visible and 0.9 or 1.15)
 		MainFrame.Visible = not MainFrame.Visible
 		if MainFrame.Visible then popInFrame(MainFrame, 0.95) end
 	end
-end)
+end))
 
 -- ==========================================
 -- VÒNG LẶP CORE & TỐI ƯU HIỆU NĂNG
@@ -3040,58 +3290,80 @@ do
 	local freecamPart, freecamCFrame = nil, CFrame.new()
 
 	triggerOldFreecam = function(state)
-		local char = LocalPlayer.Character
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local char, hum, hrp = Runtime.refreshChar()
 		if state and hrp then
 			freecamCFrame = hrp.CFrame
-			if not freecamPart then
+			if not freecamPart or not freecamPart.Parent then
 				freecamPart = Instance.new("Part")
 				freecamPart.Size = Vector3.new(1, 1, 1)
 				freecamPart.Transparency = 1
 				freecamPart.Anchored = true
 				freecamPart.CanCollide = false
 				freecamPart.Parent = Workspace
+				Runtime.trackPart(freecamPart)
 			end
 			freecamPart.CFrame = freecamCFrame
-			Workspace.CurrentCamera.CameraSubject = freecamPart
+			if Workspace.CurrentCamera then Workspace.CurrentCamera.CameraSubject = freecamPart end
 			hrp.Anchored = true
 		else
 			if hrp then hrp.Anchored = false end
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			if hum then Workspace.CurrentCamera.CameraSubject = hum end
-			if freecamPart then freecamPart:Destroy() freecamPart = nil end
+			if hum and Workspace.CurrentCamera then Workspace.CurrentCamera.CameraSubject = hum end
+			if freecamPart then
+				Runtime.tempParts[freecamPart] = nil
+				pcall(function() freecamPart:Destroy() end)
+				freecamPart = nil
+			end
 		end
 	end
 
 	local lastUpdate = tick()
 	local frameCount = 0
-	RunService.RenderStepped:Connect(function()
-		if not HubAlive then return end
-		frameCount += 1
-		local now = tick()
-		if now - lastUpdate >= 1 then
-			FpsLabel.Text = "FPS: " .. math.floor(frameCount / (now - lastUpdate))
-			PlayersLabel.Text = "Online: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers
-			local okPing, pingStr = pcall(function()
-				return math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue())
-			end)
-			PingLabel.Text = "Ping: " .. (okPing and (pingStr .. " ms") or "-- ms")
+	Runtime.trackConn(RunService.RenderStepped:Connect(function(dt)
+		if not Runtime.isCurrent() then return end
+
+		-- Chỉ đo & vẽ FPS/Online/Ping khi HUB đang mở (giảm tải Delta)
+		if MainFrame.Visible then
+			frameCount += 1
+			local now = tick()
+			if now - lastUpdate >= 1 then
+				FpsLabel.Text = "FPS: " .. math.floor(frameCount / math.max(now - lastUpdate, 0.001))
+				PlayersLabel.Text = "Online: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers
+				local okPing, pingStr = pcall(function()
+					return math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue())
+				end)
+				PingLabel.Text = "Ping: " .. (okPing and (pingStr .. " ms") or "-- ms")
+				frameCount = 0
+				lastUpdate = now
+			end
+		else
 			frameCount = 0
-			lastUpdate = now
+			lastUpdate = tick()
 		end
 
+		-- Dùng cache nhân vật thay vì FindFirstChild mỗi frame
 		local char = LocalPlayer.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if hum and not State.isFreecam then
-			if State.speedActive then hum.WalkSpeed = State.SpeedVal end
-			if State.jumpActive then hum.UseJumpPower = true hum.JumpPower = State.JumpVal end
+		if char ~= Runtime.char or not Runtime.hum or not Runtime.hum.Parent then
+			Runtime.refreshChar(char)
 		end
-		if State.fovActive and Workspace.CurrentCamera then
-			Workspace.CurrentCamera.FieldOfView = State.FovVal
+		local hum = Runtime.hum
+
+		-- Dirty-check: chỉ ghi thuộc tính khi khác giá trị hiện tại
+		if hum and not State.isFreecam then
+			if State.speedActive and hum.WalkSpeed ~= State.SpeedVal then
+				hum.WalkSpeed = State.SpeedVal
+			end
+			if State.jumpActive then
+				if not hum.UseJumpPower then hum.UseJumpPower = true end
+				if hum.JumpPower ~= State.JumpVal then hum.JumpPower = State.JumpVal end
+			end
+		end
+		local cam = Workspace.CurrentCamera
+		if State.fovActive and cam and cam.FieldOfView ~= State.FovVal then
+			cam.FieldOfView = State.FovVal
 		end
 
-		if State.isFreecam and freecamPart then
-			local camCF = Workspace.CurrentCamera.CFrame
+		if State.isFreecam and freecamPart and cam then
+			local camCF = cam.CFrame
 			local move = Vector3.zero
 			if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += camCF.LookVector end
 			if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= camCF.LookVector end
@@ -3104,48 +3376,58 @@ do
 				move = (camCF.LookVector * -localDir.Z) + (camCF.RightVector * localDir.X)
 			end
 			if move.Magnitude > 0 then
-				freecamCFrame += move.Unit * (State.FreecamSpeedVal * 0.016)
+				local stepDt = math.min(dt or 0.016, 0.05)
+				freecamCFrame += move.Unit * (State.FreecamSpeedVal * stepDt)
+				freecamPart.CFrame = freecamCFrame
 			end
-			freecamPart.CFrame = freecamCFrame
 		end
-	end)
+	end))
 end
 
+-- Float Up/Down với nhịp ngủ thích ứng (nhẹ CPU khi rảnh)
 task.spawn(function()
-	while HubAlive do
-		task.wait(0.03)
+	while Runtime.isCurrent() do
 		if State.floatEnabled then
 			if State.isHoldingUp then
 				State.currentFloatHeight += State.floatMoveSpeed
-				local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+				local hrp = Runtime.hrp
+				if (not hrp or not hrp.Parent) then _, _, hrp = Runtime.refreshChar() end
 				if hrp then hrp.CFrame += Vector3.new(0, State.floatMoveSpeed, 0) end
+				task.wait(0.03)
 			elseif State.isHoldingDown then
 				State.currentFloatHeight -= State.floatMoveSpeed
+				task.wait(0.03)
+			else
+				task.wait(0.1)
 			end
+		else
+			task.wait(0.25)
 		end
 	end
 end)
 
-UserInputService.JumpRequest:Connect(function()
-	if not HubAlive or not State.infJumpEnabled then return end
-	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+Runtime.trackConn(UserInputService.JumpRequest:Connect(function()
+	if not Runtime.isCurrent() or not State.infJumpEnabled then return end
+	local hum = Runtime.hum
+	if not hum or not hum.Parent then _, hum = Runtime.refreshChar() end
 	if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
-end)
+end))
 
-LocalPlayer.Idled:Connect(function()
-	if HubAlive and State.antiAfkEnabled then
+Runtime.trackConn(LocalPlayer.Idled:Connect(function()
+	if Runtime.isCurrent() and State.antiAfkEnabled then
 		pcall(function()
 			VirtualUser:CaptureController()
 			VirtualUser:ClickButton2(Vector2.new())
 		end)
 	end
-end)
+end))
 
 task.spawn(function()
-	while HubAlive do
-		task.wait(0.8)
-		if State.autoStandEnabled and not State.isFreecam and LocalPlayer.Character then
-			local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	while Runtime.isCurrent() do
+		task.wait(0.9)
+		if State.autoStandEnabled and not State.isFreecam then
+			local hum = Runtime.hum
+			if not hum or not hum.Parent then _, hum = Runtime.refreshChar() end
 			if hum and (hum.PlatformStand or hum.Sit or hum:GetState() == Enum.HumanoidStateType.Ragdoll) then
 				hum:ChangeState(Enum.HumanoidStateType.GettingUp)
 				hum.PlatformStand = false
@@ -3155,96 +3437,130 @@ task.spawn(function()
 	end
 end)
 
--- Cache BasePart của nhân vật để Noclip KHÔNG phải gọi GetDescendants() mỗi frame
+-- Cache BasePart của nhân vật + dirty-check CanCollide để Noclip cực nhẹ trên Delta
 do
 	local cachedParts = {}
+	local descConn = nil
 	local function cacheChar(char)
+		if descConn then descConn:Disconnect() descConn = nil end
 		table.clear(cachedParts)
+		Runtime.refreshChar(char)
 		if not char then return end
 		for _, obj in ipairs(char:GetDescendants()) do
 			if obj:IsA("BasePart") then table.insert(cachedParts, obj) end
 		end
-		char.DescendantAdded:Connect(function(obj)
-			if obj:IsA("BasePart") then table.insert(cachedParts, obj) end
-		end)
+		descConn = Runtime.trackConn(char.DescendantAdded:Connect(function(obj)
+			if Runtime.isCurrent() and obj:IsA("BasePart") then
+				table.insert(cachedParts, obj)
+			end
+		end))
 	end
 	if LocalPlayer.Character then cacheChar(LocalPlayer.Character) end
-	LocalPlayer.CharacterAdded:Connect(cacheChar)
+	Runtime.trackConn(LocalPlayer.CharacterAdded:Connect(cacheChar))
 
-	RunService.Stepped:Connect(function()
-		if HubAlive and State.noclipEnabled and not State.isFreecam and #cachedParts > 0 then
+	Runtime.trackConn(RunService.Stepped:Connect(function()
+		if Runtime.isCurrent() and State.noclipEnabled and not State.isFreecam and #cachedParts > 0 then
 			for i = #cachedParts, 1, -1 do
 				local part = cachedParts[i]
 				if part and part.Parent then
-					part.CanCollide = false
+					if part.CanCollide then part.CanCollide = false end
 				else
 					table.remove(cachedParts, i)
 				end
 			end
 		end
-	end)
+	end))
 end
 
-RunService.Heartbeat:Connect(function()
-	if not HubAlive then return end
-	local char = LocalPlayer.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not hrp or (hum and hum.Health <= 0) then
-		if floatPart then floatPart:Destroy() floatPart = nil end
-		return
-	end
-	if State.floatEnabled and not State.isFreecam then
-		if not floatPart or not floatPart.Parent then
-			floatPart = Instance.new("Part")
-			floatPart.Size = Vector3.new(5, 0.5, 5)
-			floatPart.Transparency = 1
-			floatPart.Anchored = true
-			floatPart.CanCollide = true
-			floatPart.Parent = Workspace
-			State.currentFloatHeight = hrp.Position.Y - 3.4
+-- Float Heartbeat có dirty-check CFrame (không ghi lại khi đứng yên)
+do
+	local lastFX, lastFY, lastFZ = math.huge, math.huge, math.huge
+	Runtime.trackConn(RunService.Heartbeat:Connect(function()
+		if not Runtime.isCurrent() then return end
+		local char = LocalPlayer.Character
+		if char ~= Runtime.char or not Runtime.hrp or not Runtime.hrp.Parent then
+			Runtime.refreshChar(char)
 		end
-		floatPart.CFrame = CFrame.new(hrp.Position.X, State.currentFloatHeight, hrp.Position.Z)
-	elseif floatPart then
-		floatPart:Destroy()
-		floatPart = nil
-	end
-end)
+		local hrp, hum = Runtime.hrp, Runtime.hum
+		if not hrp or (hum and hum.Health <= 0) then
+			if floatPart then
+				Runtime.tempParts[floatPart] = nil
+				pcall(function() floatPart:Destroy() end)
+				floatPart = nil
+				lastFX = math.huge
+			end
+			return
+		end
+		if State.floatEnabled and not State.isFreecam then
+			if not floatPart or not floatPart.Parent then
+				floatPart = Instance.new("Part")
+				floatPart.Size = Vector3.new(5, 0.5, 5)
+				floatPart.Transparency = 1
+				floatPart.Anchored = true
+				floatPart.CanCollide = true
+				floatPart.Parent = Workspace
+				Runtime.trackPart(floatPart)
+				State.currentFloatHeight = hrp.Position.Y - 3.4
+				lastFX = math.huge
+			end
+			local px, py, pz = hrp.Position.X, State.currentFloatHeight, hrp.Position.Z
+			local dx, dz = px - lastFX, pz - lastFZ
+			if (dx * dx + dz * dz > 0.0004) or math.abs(py - lastFY) > 0.02 then
+				lastFX, lastFY, lastFZ = px, py, pz
+				floatPart.CFrame = CFrame.new(px, py, pz)
+			end
+		elseif floatPart then
+			Runtime.tempParts[floatPart] = nil
+			pcall(function() floatPart:Destroy() end)
+			floatPart = nil
+			lastFX = math.huge
+		end
+	end))
+end
 
 do
 	local lastDeathPos = nil
+	local diedConn = nil
 	local function listenDeath(char)
+		if diedConn then diedConn:Disconnect() diedConn = nil end
 		local hum = char:WaitForChild("Humanoid", 5)
-		if hum then
-			hum.Died:Connect(function()
-				if State.respawnEnabled and char:FindFirstChild("HumanoidRootPart") then
-					lastDeathPos = char.HumanoidRootPart.CFrame
+		if hum and Runtime.isCurrent() then
+			diedConn = Runtime.trackConn(hum.Died:Connect(function()
+				if Runtime.isCurrent() and State.respawnEnabled then
+					local hrp = char:FindFirstChild("HumanoidRootPart")
+					if hrp then lastDeathPos = hrp.CFrame end
 				end
-			end)
+			end))
 		end
 	end
-	if LocalPlayer.Character then listenDeath(LocalPlayer.Character) end
-	LocalPlayer.CharacterAdded:Connect(function(char)
-		listenDeath(char)
+	if LocalPlayer.Character then task.spawn(listenDeath, LocalPlayer.Character) end
+	Runtime.trackConn(LocalPlayer.CharacterAdded:Connect(function(char)
+		if not Runtime.isCurrent() then return end
+		Runtime.refreshChar(char)
+		task.spawn(listenDeath, char)
 		local hum = char:WaitForChild("Humanoid", 5)
+		if not Runtime.isCurrent() then return end
 		if hum then
+			Runtime.hum = hum
 			if State.speedActive then hum.WalkSpeed = State.SpeedVal end
 			if State.jumpActive then hum.UseJumpPower = true; hum.JumpPower = State.JumpVal end
 		end
 		if State.respawnEnabled and lastDeathPos then
 			task.wait(0.45)
+			if not Runtime.isCurrent() then return end
 			local hrp = char:WaitForChild("HumanoidRootPart", 5)
 			if hrp then
+				Runtime.hrp = hrp
 				hrp.CFrame = lastDeathPos
 				createNotification("Đã hồi sinh tại điểm chết!")
 			end
 		end
-	end)
+	end))
 end
 
 -- ESP tối ưu O(1): KHÔNG gọi Workspace:GetDescendants() khi tắt ESP
 task.spawn(function()
-	local espMap = FileIO.espMap or {}
+	local espMap = FileIO.espMap or Runtime.activeEsp
 	local clearEsp = FileIO.clearEsp or function() end
 	local lastNpcScan = 0
 	local function setHighlight(model, isPlayer)
@@ -3260,20 +3576,18 @@ task.spawn(function()
 		end
 		espMap[model] = hl
 	end
-	while HubAlive do
+	while Runtime.isCurrent() do
 		if State.playerEspEnabled or State.espEnabled then
 			-- 1. Player ESP (rất nhẹ, chỉ lặp qua danh sách người chơi)
-			local seen = {}
 			if State.playerEspEnabled then
 				for _, p in ipairs(Players:GetPlayers()) do
 					if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
-						seen[p.Character] = true
 						setHighlight(p.Character, true)
 					end
 				end
 			end
-			-- 2. NPC ESP (giãn nhịp mỗi 1.8s, quét Workspace & thư mục quái phổ biến thay vì GetDescendants)
-			if State.espEnabled and (tick() - lastNpcScan >= 1.8) then
+			-- 2. NPC ESP (giãn nhịp mỗi 2s, quét Workspace & thư mục quái phổ biến)
+			if State.espEnabled and (tick() - lastNpcScan >= 2.0) then
 				lastNpcScan = tick()
 				local containers = {Workspace}
 				local folderNames = {"Enemies", "NPCs", "Mobs", "Bots", "Entities", "Characters", "Monsters"}
@@ -3284,13 +3598,14 @@ task.spawn(function()
 				local scanned = 0
 				for _, container in ipairs(containers) do
 					for _, obj in ipairs(container:GetChildren()) do
+						if not Runtime.isCurrent() then return end
 						scanned += 1
 						if obj:IsA("Model") and obj ~= LocalPlayer.Character and obj:FindFirstChildOfClass("Humanoid") and obj:FindFirstChild("HumanoidRootPart") then
 							if not Players:GetPlayerFromCharacter(obj) then
 								setHighlight(obj, false)
 							end
 						end
-						if scanned % 60 == 0 then task.wait() end
+						if scanned % 40 == 0 then task.wait() end
 					end
 				end
 			end
@@ -3303,10 +3618,10 @@ task.spawn(function()
 					espMap[model] = nil
 				end
 			end
-			task.wait(0.8)
+			task.wait(0.9)
 		else
 			clearEsp()
-			task.wait(1.0)
+			task.wait(1.2)
 		end
 	end
 end)
@@ -3317,15 +3632,17 @@ end)
 do
 	local function makeDraggable(dragHandle, targetFrame, onClickOnly, isMainDrag)
 		local dragging, moved, dragStart, startPos = false, false, nil, nil
-		dragHandle.InputBegan:Connect(function(input)
+		Runtime.trackConn(dragHandle.InputBegan:Connect(function(input)
+			if not Runtime.isCurrent() then return end
 			if isMainDrag and isResizingGlobal then return end
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				dragging = true; moved = false
 				dragStart = input.Position
 				startPos = targetFrame.Position
 			end
-		end)
-		UserInputService.InputChanged:Connect(function(input)
+		end))
+		Runtime.trackConn(UserInputService.InputChanged:Connect(function(input)
+			if not Runtime.isCurrent() then return end
 			if isMainDrag and isResizingGlobal then
 				dragging = false
 				return
@@ -3336,8 +3653,9 @@ do
 				moved = true
 				targetFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 			end
-		end)
-		UserInputService.InputEnded:Connect(function(input)
+		end))
+		Runtime.trackConn(UserInputService.InputEnded:Connect(function(input)
+			if not Runtime.isCurrent() then return end
 			if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
 				dragging = false
 				if moved and isMainDrag then
@@ -3348,13 +3666,13 @@ do
 					onClickOnly()
 				end
 			end
-		end)
-		UserInputService.WindowFocusReleased:Connect(function()
+		end))
+		Runtime.trackConn(UserInputService.WindowFocusReleased:Connect(function()
 			dragging = false
 			isResizingGlobal = false
 			State.isHoldingUp = false
 			State.isHoldingDown = false
-		end)
+		end))
 	end
 
 	makeDraggable(SideBar, MainFrame, nil, true)
@@ -3370,6 +3688,7 @@ do
 
 	local activeResizeHandle = nil
 	local startMousePos, startAbsPos, startAbsSize
+	local lastRW, lastRH, lastRX = 0, 0, 0
 	local resizeHandles = {
 		BottomRight = {Pos = UDim2.new(1, -2, 1, -2), Anchor = Vector2.new(1, 1), FaceX = 1, FaceY = 1, Text = "◢"},
 		BottomLeft = {Pos = UDim2.new(0, 2, 1, -2), Anchor = Vector2.new(0, 1), FaceX = -1, FaceY = 1, Text = "◣"},
@@ -3392,41 +3711,48 @@ do
 		addStroke(handle, 1, true, nil, 0.3)
 		registerAccent(handle, "TextColor3")
 
-		handle.MouseEnter:Connect(function()
+		Runtime.trackConn(handle.MouseEnter:Connect(function()
 			TweenService:Create(handle, TweenInfo.new(0.12), {BackgroundTransparency = 0, BackgroundColor3 = Theme.CardHover}):Play()
-		end)
-		handle.MouseLeave:Connect(function()
+		end))
+		Runtime.trackConn(handle.MouseLeave:Connect(function()
 			if not isResizingGlobal then
 				TweenService:Create(handle, TweenInfo.new(0.12), {BackgroundTransparency = 0.25, BackgroundColor3 = Theme.Card}):Play()
 			end
-		end)
-		handle.InputBegan:Connect(function(input)
+		end))
+		Runtime.trackConn(handle.InputBegan:Connect(function(input)
+			if not Runtime.isCurrent() then return end
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				activeResizeHandle = info
 				isResizingGlobal = true
 				startMousePos = input.Position
 				startAbsPos = MainFrame.AbsolutePosition
 				startAbsSize = MainFrame.AbsoluteSize
+				lastRW, lastRH, lastRX = startAbsSize.X, startAbsSize.Y, startAbsPos.X
 				MainFrame.Position = UDim2.new(0, startAbsPos.X, 0, startAbsPos.Y)
 				MainFrame.Size = UDim2.new(0, startAbsSize.X, 0, startAbsSize.Y)
 				playSound("Click", 0.2, 1.1)
 			end
-		end)
+		end))
 	end
 
-	UserInputService.InputChanged:Connect(function(input)
+	Runtime.trackConn(UserInputService.InputChanged:Connect(function(input)
+		if not Runtime.isCurrent() then return end
 		if isResizingGlobal and activeResizeHandle and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - startMousePos
-			local newW = math.clamp(startAbsSize.X + delta.X * activeResizeHandle.FaceX, 300, 860)
-			local newH = math.clamp(startAbsSize.Y + delta.Y * activeResizeHandle.FaceY, 210, 640)
+			local newW = math.clamp(math.floor(startAbsSize.X + delta.X * activeResizeHandle.FaceX), 300, 860)
+			local newH = math.clamp(math.floor(startAbsSize.Y + delta.Y * activeResizeHandle.FaceY), 210, 640)
 			local posX = startAbsPos.X
 			if activeResizeHandle.FaceX == -1 then posX = startAbsPos.X + (startAbsSize.X - newW) end
-			MainFrame.Position = UDim2.new(0, posX, 0, startAbsPos.Y)
-			MainFrame.Size = UDim2.new(0, newW, 0, newH)
+			if newW ~= lastRW or newH ~= lastRH or posX ~= lastRX then
+				lastRW, lastRH, lastRX = newW, newH, posX
+				MainFrame.Position = UDim2.new(0, posX, 0, startAbsPos.Y)
+				MainFrame.Size = UDim2.new(0, newW, 0, newH)
+			end
 		end
-	end)
+	end))
 
-	UserInputService.InputEnded:Connect(function(input)
+	Runtime.trackConn(UserInputService.InputEnded:Connect(function(input)
+		if not Runtime.isCurrent() then return end
 		if isResizingGlobal and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
 			isResizingGlobal = false
 			activeResizeHandle = nil
@@ -3436,5 +3762,5 @@ do
 			SaveData.WinY = math.floor(MainFrame.AbsolutePosition.Y)
 			writeSaveFile()
 		end
-	end)
+	end))
 end
