@@ -1,6 +1,8 @@
 -- ============================================================
--- MINHDUC HUB V3.7.1 CRYSTAL ROUND • DELTA SMOOTH & SINGLE-INSTANCE
--- Fix lỗi không hiện GUI (syntax string PcBtn/MobileBtn)
+-- MINHDUC HUB V3.7.2 CRYSTAL ROUND • DELTA SMOOTH & SINGLE-INSTANCE
+-- Fix Freecam (Xuất hồn) xuyên tường mượt KHÔNG giật (Scriptable + BindToRenderStep)
+-- Fix nhảy liên tục (Infinite Jump) khi đổi nhân vật / morph / điều khiển người khác
+-- Nâng cấp nút kéo giãn góc (Resize Grip) 3 vạch chéo Aurora Glass dễ kéo hơn
 -- Chạy lặp sẽ TỰ HỦY bản mới & giữ nguyên 1 GUI cũ duy nhất
 -- Nhập mật khẩu có chứa MINHDUCHUB (kể cả cách ra / chữ thường) đều hợp lệ
 -- Bo góc kín 4 góc, KHÔNG che chữ trên mobile, đổi chữ nút 5 giây
@@ -186,6 +188,7 @@ do
 
 	local function earlyCleanup()
 		Runtime.alive = false
+		pcall(function() RunService:UnbindFromRenderStep("MinhDucFreecam") end)
 		if Runtime.dexCleanup then pcall(Runtime.dexCleanup) end
 		Runtime.disconnectAll()
 		for k, p in pairs(Runtime.tempParts) do
@@ -224,6 +227,31 @@ do
 		return Runtime.char, Runtime.hum, Runtime.hrp
 	end
 	Runtime.refreshChar(LocalPlayer.Character)
+
+	-- Lấy đúng Humanoid đang điều khiển (hỗ trợ cả đổi nhân vật, morph hoặc điều khiển người/NPC khác qua CameraSubject)
+	Runtime.getControlledHumanoid = function()
+		local cam = Workspace.CurrentCamera
+		if cam and cam.CameraSubject then
+			local subj = cam.CameraSubject
+			if subj:IsA("Humanoid") and subj.Parent and subj.Health > 0 then
+				local model = subj.Parent
+				local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+				return subj, root, model
+			elseif subj:IsA("BasePart") and subj.Parent then
+				local model = subj.Parent
+				local subHum = model:FindFirstChildOfClass("Humanoid")
+				if subHum and subHum.Health > 0 then
+					local root = model:FindFirstChild("HumanoidRootPart") or subj
+					return subHum, root, model
+				end
+			end
+		end
+		local char = LocalPlayer.Character
+		if char ~= Runtime.char or not Runtime.hum or not Runtime.hum.Parent or Runtime.hum.Health <= 0 then
+			Runtime.refreshChar(char)
+		end
+		return Runtime.hum, Runtime.hrp, Runtime.char
+	end
 end
 
 -- ==========================================
@@ -1535,10 +1563,10 @@ do
 	local TabPad = Instance.new("UIPadding", TabContainer)
 	TabPad.PaddingBottom = UDim.new(0, 10)
 
-	-- Thẻ hồ sơ người chơi ở cuối sidebar (nâng nhẹ tránh nút resize góc trái dưới)
+	-- Thẻ hồ sơ người chơi ở cuối sidebar (nâng gọn tránh nút kéo giãn 24x24 góc trái dưới)
 	local ProfileCard = Instance.new("Frame", SideBar)
-	ProfileCard.Size = UDim2.new(1, -24, 0, 34)
-	ProfileCard.Position = UDim2.new(0, 18, 1, -42)
+	ProfileCard.Size = UDim2.new(1, -32, 0, 32)
+	ProfileCard.Position = UDim2.new(0, 26, 1, -40)
 	ProfileCard.BackgroundColor3 = Theme.Card
 	ProfileCard.BackgroundTransparency = 0.14
 	ProfileCard.ZIndex = 3
@@ -3320,6 +3348,7 @@ do
 		isResizingGlobal = false
 		if Runtime.dexCleanup then pcall(Runtime.dexCleanup) end
 		if StopCameraView then pcall(StopCameraView) end
+		pcall(function() RunService:UnbindFromRenderStep("MinhDucFreecam") end)
 		if triggerOldFreecam then pcall(function() triggerOldFreecam(false) end) end
 		if floatPart then pcall(function() floatPart:Destroy() end) floatPart = nil end
 		for k, p in pairs(Runtime.tempParts) do
@@ -3513,38 +3542,153 @@ end))
 -- VÒNG LẶP CORE & TỐI ƯU HIỆU NĂNG
 -- ==========================================
 do
-	local freecamPart, freecamCFrame = nil, CFrame.new()
+	local freecamStepName = "MinhDucFreecam"
+	local fcPos = Vector3.zero
+	local fcYaw, fcPitch = 0, 0
+	local prevCamType, prevCamSubject = nil, nil
+	local fcAnchoredHrp = nil
+	local lookTouch = nil
+	local lastTouchPos = nil
+	local rmbDragging = false
+	local lastMousePos = nil
+	local fcConns = {}
+
+	local function disconnectFreecamInput()
+		for i = #fcConns, 1, -1 do
+			local c = fcConns[i]
+			if c then pcall(function() c:Disconnect() end) end
+			fcConns[i] = nil
+		end
+		lookTouch = nil
+		lastTouchPos = nil
+		rmbDragging = false
+		lastMousePos = nil
+	end
 
 	triggerOldFreecam = function(state)
-		local char, hum, hrp = Runtime.refreshChar()
-		if state and hrp then
-			freecamCFrame = hrp.CFrame
-			if not freecamPart or not freecamPart.Parent then
-				freecamPart = Instance.new("Part")
-				freecamPart.Size = Vector3.new(1, 1, 1)
-				freecamPart.Transparency = 1
-				freecamPart.Anchored = true
-				freecamPart.CanCollide = false
-				freecamPart.Parent = Workspace
-				Runtime.trackPart(freecamPart)
+		local cam = Workspace.CurrentCamera
+		local _, hum, hrp = Runtime.refreshChar()
+		if state then
+			pcall(function() RunService:UnbindFromRenderStep(freecamStepName) end)
+			disconnectFreecamInput()
+			if cam then
+				prevCamType = cam.CameraType
+				prevCamSubject = cam.CameraSubject
+				fcPos = cam.CFrame.Position
+				local rx, ry = cam.CFrame:ToEulerAnglesYXZ()
+				fcPitch = math.clamp(rx, -1.48, 1.48)
+				fcYaw = ry
+				cam.CameraType = Enum.CameraType.Scriptable
+			elseif hrp then
+				fcPos = hrp.Position + Vector3.new(0, 3, 0)
+				fcYaw, fcPitch = 0, 0
 			end
-			freecamPart.CFrame = freecamCFrame
-			if Workspace.CurrentCamera then Workspace.CurrentCamera.CameraSubject = freecamPart end
-			hrp.Anchored = true
+			if hrp and hrp.Parent then
+				fcAnchoredHrp = hrp
+				hrp.Anchored = true
+			end
+
+			-- Xoay góc nhìn mượt bằng cảm ứng (mobile Delta) hoặc chuột phải (PC) mà không bị tường chặn
+			table.insert(fcConns, Runtime.trackConn(UserInputService.InputBegan:Connect(function(input, gp)
+				if gp or not State.isFreecam or not Runtime.isCurrent() then return end
+				if input.UserInputType == Enum.UserInputType.Touch and not lookTouch then
+					lookTouch = input
+					lastTouchPos = input.Position
+				elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+					rmbDragging = true
+					lastMousePos = input.Position
+				end
+			end)))
+			table.insert(fcConns, Runtime.trackConn(UserInputService.InputChanged:Connect(function(input)
+				if not State.isFreecam or not Runtime.isCurrent() then return end
+				if input.UserInputType == Enum.UserInputType.Touch and input == lookTouch then
+					local d = lastTouchPos and (input.Position - lastTouchPos) or Vector3.zero
+					lastTouchPos = input.Position
+					fcYaw -= d.X * 0.0052
+					fcPitch = math.clamp(fcPitch - d.Y * 0.0052, -1.48, 1.48)
+				elseif input.UserInputType == Enum.UserInputType.MouseMovement then
+					if rmbDragging then
+						local d = lastMousePos and (input.Position - lastMousePos) or Vector3.zero
+						lastMousePos = input.Position
+						fcYaw -= d.X * 0.0045
+						fcPitch = math.clamp(fcPitch - d.Y * 0.0045, -1.48, 1.48)
+					elseif UserInputService.MouseBehavior == Enum.MouseBehavior.LockCurrentPosition or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
+						fcYaw -= input.Delta.X * 0.0038
+						fcPitch = math.clamp(fcPitch - input.Delta.Y * 0.0038, -1.48, 1.48)
+					end
+				end
+			end)))
+			table.insert(fcConns, Runtime.trackConn(UserInputService.InputEnded:Connect(function(input)
+				if input == lookTouch then
+					lookTouch = nil
+					lastTouchPos = nil
+				elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+					rmbDragging = false
+					lastMousePos = nil
+				end
+			end)))
+
+			-- Chạy SAU camera mặc định của Roblox (Camera + 1) để Poppercam KHÔNG thể kéo giật khi bay xuyên tường
+			RunService:BindToRenderStep(freecamStepName, Enum.RenderPriority.Camera.Value + 1, function(dt)
+				if not Runtime.isCurrent() or not State.isFreecam then
+					pcall(function() RunService:UnbindFromRenderStep(freecamStepName) end)
+					return
+				end
+				local activeCam = Workspace.CurrentCamera
+				if not activeCam then return end
+				if activeCam.CameraType ~= Enum.CameraType.Scriptable then
+					activeCam.CameraType = Enum.CameraType.Scriptable
+				end
+				local rotCF = CFrame.Angles(0, fcYaw, 0) * CFrame.Angles(fcPitch, 0, 0)
+				local move = Vector3.zero
+				if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += rotCF.LookVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= rotCF.LookVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += rotCF.RightVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= rotCF.RightVector end
+				if UserInputService:IsKeyDown(Enum.KeyCode.E) then move += Vector3.new(0, 1, 0) end
+				if UserInputService:IsKeyDown(Enum.KeyCode.Q) then move -= Vector3.new(0, 1, 0) end
+				local curHum = Runtime.hum
+				if curHum and curHum.Parent and curHum.MoveDirection.Magnitude > 0.05 and move.Magnitude == 0 then
+					local flatLook = Vector3.new(rotCF.LookVector.X, 0, rotCF.LookVector.Z)
+					local flatRight = Vector3.new(rotCF.RightVector.X, 0, rotCF.RightVector.Z)
+					if flatLook.Magnitude > 0.001 and flatRight.Magnitude > 0.001 then
+						local md = curHum.MoveDirection
+						local fAmt = md:Dot(flatLook.Unit)
+						local rAmt = md:Dot(flatRight.Unit)
+						move = (rotCF.LookVector * fAmt) + (rotCF.RightVector * rAmt)
+					end
+				end
+				if move.Magnitude > 0.001 then
+					local stepDt = math.min(dt or 0.016, 0.05)
+					fcPos += move.Unit * (State.FreecamSpeedVal * stepDt)
+				end
+				activeCam.CFrame = CFrame.new(fcPos) * rotCF
+			end)
 		else
-			if hrp then hrp.Anchored = false end
-			if hum and Workspace.CurrentCamera then Workspace.CurrentCamera.CameraSubject = hum end
-			if freecamPart then
-				Runtime.tempParts[freecamPart] = nil
-				pcall(function() freecamPart:Destroy() end)
-				freecamPart = nil
+			pcall(function() RunService:UnbindFromRenderStep(freecamStepName) end)
+			disconnectFreecamInput()
+			if fcAnchoredHrp and fcAnchoredHrp.Parent then
+				pcall(function() fcAnchoredHrp.Anchored = false end)
 			end
+			fcAnchoredHrp = nil
+			if hrp and hrp.Parent then
+				pcall(function() hrp.Anchored = false end)
+			end
+			if cam then
+				cam.CameraType = (prevCamType == Enum.CameraType.Scriptable or not prevCamType) and Enum.CameraType.Custom or prevCamType
+				local targetSubj = hum or prevCamSubject
+				if targetSubj and targetSubj.Parent then
+					cam.CameraSubject = targetSubj
+				end
+			end
+			prevCamType = nil
+			prevCamSubject = nil
 		end
 	end
 
 	local lastUpdate = tick()
 	local frameCount = 0
-	Runtime.trackConn(RunService.RenderStepped:Connect(function(dt)
+	Runtime.trackConn(RunService.RenderStepped:Connect(function()
 		if not Runtime.isCurrent() then return end
 
 		-- Chỉ đo & vẽ FPS/Online/Ping khi HUB đang mở (giảm tải Delta)
@@ -3566,46 +3710,22 @@ do
 			lastUpdate = tick()
 		end
 
-		-- Dùng cache nhân vật thay vì FindFirstChild mỗi frame
-		local char = LocalPlayer.Character
-		if char ~= Runtime.char or not Runtime.hum or not Runtime.hum.Parent then
-			Runtime.refreshChar(char)
-		end
-		local hum = Runtime.hum
-
-		-- Dirty-check: chỉ ghi thuộc tính khi khác giá trị hiện tại
-		if hum and not State.isFreecam then
-			if State.speedActive and hum.WalkSpeed ~= State.SpeedVal then
-				hum.WalkSpeed = State.SpeedVal
-			end
-			if State.jumpActive then
-				if not hum.UseJumpPower then hum.UseJumpPower = true end
-				if hum.JumpPower ~= State.JumpVal then hum.JumpPower = State.JumpVal end
+		-- Dirty-check trên đúng Humanoid đang điều khiển (hỗ trợ cả đổi nhân vật / morph)
+		if not State.isFreecam and (State.speedActive or State.jumpActive) then
+			local hum = Runtime.getControlledHumanoid()
+			if hum then
+				if State.speedActive and hum.WalkSpeed ~= State.SpeedVal then
+					hum.WalkSpeed = State.SpeedVal
+				end
+				if State.jumpActive then
+					if not hum.UseJumpPower then hum.UseJumpPower = true end
+					if hum.JumpPower ~= State.JumpVal then hum.JumpPower = State.JumpVal end
+				end
 			end
 		end
 		local cam = Workspace.CurrentCamera
 		if State.fovActive and cam and cam.FieldOfView ~= State.FovVal then
 			cam.FieldOfView = State.FovVal
-		end
-
-		if State.isFreecam and freecamPart and cam then
-			local camCF = cam.CFrame
-			local move = Vector3.zero
-			if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += camCF.LookVector end
-			if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= camCF.LookVector end
-			if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += camCF.RightVector end
-			if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= camCF.RightVector end
-			if UserInputService:IsKeyDown(Enum.KeyCode.E) then move += Vector3.new(0, 1, 0) end
-			if UserInputService:IsKeyDown(Enum.KeyCode.Q) then move -= Vector3.new(0, 1, 0) end
-			if hum and hum.MoveDirection.Magnitude > 0 and move.Magnitude == 0 then
-				local localDir = camCF:VectorToObjectSpace(hum.MoveDirection)
-				move = (camCF.LookVector * -localDir.Z) + (camCF.RightVector * localDir.X)
-			end
-			if move.Magnitude > 0 then
-				local stepDt = math.min(dt or 0.016, 0.05)
-				freecamCFrame += move.Unit * (State.FreecamSpeedVal * stepDt)
-				freecamPart.CFrame = freecamCFrame
-			end
 		end
 	end))
 end
@@ -3633,10 +3753,22 @@ task.spawn(function()
 end)
 
 Runtime.trackConn(UserInputService.JumpRequest:Connect(function()
-	if not Runtime.isCurrent() or not State.infJumpEnabled then return end
-	local hum = Runtime.hum
-	if not hum or not hum.Parent then _, hum = Runtime.refreshChar() end
-	if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+	if not Runtime.isCurrent() or not State.infJumpEnabled or State.isFreecam then return end
+	local hum, hrp, model = Runtime.getControlledHumanoid()
+	if not hum then return end
+	pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true) end)
+	hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	hum.Jump = true
+	-- Hỗ trợ bổ sung khi đổi nhân vật / morph / điều khiển rig khác khiến ChangeState bị chặn nhẹ trên không
+	if model ~= LocalPlayer.Character and hrp and hrp.Parent then
+		pcall(function()
+			local v = hrp.AssemblyLinearVelocity
+			local jp = hum.UseJumpPower and hum.JumpPower or 50
+			if v.Y < jp * 0.72 then
+				hrp.AssemblyLinearVelocity = Vector3.new(v.X, math.max(jp, 45), v.Z)
+			end
+		end)
+	end
 end))
 
 Runtime.trackConn(LocalPlayer.Idled:Connect(function()
@@ -3652,8 +3784,7 @@ task.spawn(function()
 	while Runtime.isCurrent() do
 		task.wait(0.9)
 		if State.autoStandEnabled and not State.isFreecam then
-			local hum = Runtime.hum
-			if not hum or not hum.Parent then _, hum = Runtime.refreshChar() end
+			local hum = Runtime.getControlledHumanoid()
 			if hum and (hum.PlatformStand or hum.Sit or hum:GetState() == Enum.HumanoidStateType.Ragdoll) then
 				hum:ChangeState(Enum.HumanoidStateType.GettingUp)
 				hum.PlatformStand = false
@@ -3916,33 +4047,55 @@ do
 	local startMousePos, startAbsPos, startAbsSize
 	local lastRW, lastRH, lastRX = 0, 0, 0
 	local resizeHandles = {
-		BottomRight = {Pos = UDim2.new(1, -4, 1, -4), Anchor = Vector2.new(1, 1), FaceX = 1, FaceY = 1, Text = "◢"},
-		BottomLeft = {Pos = UDim2.new(0, 4, 1, -4), Anchor = Vector2.new(0, 1), FaceX = -1, FaceY = 1, Text = "◣"},
+		BottomRight = {Pos = UDim2.new(1, -2, 1, -2), Anchor = Vector2.new(1, 1), FaceX = 1, FaceY = 1, Rot = -45},
+		BottomLeft  = {Pos = UDim2.new(0, 2, 1, -2),  Anchor = Vector2.new(0, 1), FaceX = -1, FaceY = 1, Rot = 45},
 	}
 	for name, info in pairs(resizeHandles) do
 		local handle = Instance.new("TextButton", MainFrame)
 		handle.Name = name .. "_ResizeGrip"
-		handle.Size = UDim2.new(0, 18, 0, 18)
+		handle.Size = UDim2.new(0, 24, 0, 24)
 		handle.Position = info.Pos
 		handle.AnchorPoint = info.Anchor
 		handle.BackgroundColor3 = Theme.Card
-		handle.BackgroundTransparency = 0.38
-		handle.Text = info.Text
-		handle.TextColor3 = Theme.Accent
-		handle.Font = Enum.Font.GothamBold
-		handle.TextSize = 10
+		handle.BackgroundTransparency = 0.22
+		handle.Text = ""
 		handle.AutoButtonColor = false
 		handle.ZIndex = 60
-		addCorner(handle, 8)
-		addStroke(handle, 1, true, nil, 0.42)
-		registerAccent(handle, "TextColor3")
+		addCorner(handle, 10)
+		addStroke(handle, 1.2, true, nil, 0.28)
+
+		local gripScale = Instance.new("UIScale", handle)
+		gripScale.Scale = 1
+
+		-- 3 vạch kéo giãn bo tròn chéo kiểu Aurora Glass (sắc nét, đẹp hơn ký tự tam giác cũ)
+		local barSpecs = {
+			{Len = 11, Off = 0,  Trans = 0.02},
+			{Len = 7,  Off = 4,  Trans = 0.16},
+			{Len = 3,  Off = 8,  Trans = 0.30},
+		}
+		for _, spec in ipairs(barSpecs) do
+			local bar = Instance.new("Frame", handle)
+			bar.Size = UDim2.new(0, spec.Len, 0, 2)
+			bar.AnchorPoint = Vector2.new(0.5, 0.5)
+			bar.Position = UDim2.new(0.5, info.FaceX * (spec.Off - 2), 0.5, spec.Off - 2)
+			bar.Rotation = info.Rot
+			bar.BackgroundColor3 = Theme.Accent
+			bar.BackgroundTransparency = spec.Trans
+			bar.BorderSizePixel = 0
+			bar.Active = false
+			bar.ZIndex = 61
+			addCorner(bar, 2)
+			registerAccent(bar, "BackgroundColor3")
+		end
 
 		Runtime.trackConn(handle.MouseEnter:Connect(function()
-			TweenService:Create(handle, TweenInfo.new(0.12), {BackgroundTransparency = 0, BackgroundColor3 = Theme.CardHover}):Play()
+			TweenService:Create(handle, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {BackgroundTransparency = 0.04, BackgroundColor3 = Theme.CardHover}):Play()
+			TweenService:Create(gripScale, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1.08}):Play()
 		end))
 		Runtime.trackConn(handle.MouseLeave:Connect(function()
 			if not isResizingGlobal then
-				TweenService:Create(handle, TweenInfo.new(0.12), {BackgroundTransparency = 0.25, BackgroundColor3 = Theme.Card}):Play()
+				TweenService:Create(handle, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {BackgroundTransparency = 0.22, BackgroundColor3 = Theme.Card}):Play()
+				TweenService:Create(gripScale, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {Scale = 1}):Play()
 			end
 		end))
 		Runtime.trackConn(handle.InputBegan:Connect(function(input)
@@ -3956,7 +4109,14 @@ do
 				lastRW, lastRH, lastRX = startAbsSize.X, startAbsSize.Y, startAbsPos.X
 				MainFrame.Position = UDim2.new(0, startAbsPos.X, 0, startAbsPos.Y)
 				MainFrame.Size = UDim2.new(0, startAbsSize.X, 0, startAbsSize.Y)
+				TweenService:Create(gripScale, TweenInfo.new(0.1, Enum.EasingStyle.Quad), {Scale = 1.12}):Play()
 				playSound("Click", 0.2, 1.1)
+			end
+		end))
+		Runtime.trackConn(UserInputService.InputEnded:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				TweenService:Create(gripScale, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {Scale = 1}):Play()
+				TweenService:Create(handle, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {BackgroundTransparency = 0.22, BackgroundColor3 = Theme.Card}):Play()
 			end
 		end))
 	end
