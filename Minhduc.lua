@@ -1,13 +1,9 @@
 -- ============================================================
--- MINHDUC HUB V3.7 CRYSTAL ROUND • DELTA SMOOTH & SINGLE-INSTANCE
+-- MINHDUC HUB V3.7.1 CRYSTAL ROUND • DELTA SMOOTH & SINGLE-INSTANCE
+-- Fix lỗi không hiện GUI (syntax string PcBtn/MobileBtn)
+-- Chạy lặp sẽ TỰ HỦY bản mới & giữ nguyên 1 GUI cũ duy nhất
+-- Nhập mật khẩu có chứa MINHDUCHUB (kể cả cách ra / chữ thường) đều hợp lệ
 -- Bo góc kín 4 góc, KHÔNG che chữ trên mobile, đổi chữ nút 5 giây
--- Thay đổi V3.7:
---   [UI]     Bo góc đồng bộ cả nền/overlay/header/toast, thanh TopAccentLine mờ 2 đầu
---   [UI]     Xếp tầng thẻ nút (Tua ngược, Copy XYZ, TP, Lưu ngay/Xóa lưu) KHÔNG che chữ
---   [UI]     Sidebar thoáng, nút Resize gọn bo tròn không đè tab World DEX / Settings
---   [UI]     Ambient corner glow + glass sheen + nền dịu hơn cho chữ rõ nét
---   [NEW]    flashButtonText(): bấm Lưu vị trí / Copy / TP / Lưu ngay / Reset... đổi chữ 5s
---   [KEEP]   Chạy mượt Delta, 1 bản duy nhất (RUN_TOKEN), lưu JSON, pass chứa MINHDUCHUB
 -- Pass mặc định: chỉ cần chứa MINHDUCHUB
 -- ============================================================
 
@@ -26,12 +22,105 @@ local StatsService = game:GetService("Stats")
 local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
 -- ============================================================
--- QUẢN LÝ PHIÊN & CHỐNG TRÙNG TUYỆT ĐỐI (SINGLE-INSTANCE V3.6)
+-- QUẢN LÝ PHIÊN & CHỐNG LẶP: HỦY BẢN MỚI, CHỈ GIỮ 1 BẢN CŨ
 -- ============================================================
+local _bootEnv = nil
+pcall(function()
+	if (typeof and typeof(getgenv) == "function") or (type and type(getgenv) == "function") then
+		_bootEnv = getgenv()
+	end
+end)
+do
+	local roots = {}
+	local seenRoots = {}
+	local function addRoot(r)
+		if r and not seenRoots[r] then
+			seenRoots[r] = true
+			table.insert(roots, r)
+		end
+	end
+	pcall(function()
+		if gethui then
+			addRoot(gethui())
+		end
+	end)
+	addRoot(CoreGui)
+	pcall(function()
+		addRoot(LocalPlayer:FindFirstChildOfClass("PlayerGui"))
+	end)
+
+	-- Tìm tất cả bản GUI chính đang tồn tại (khử trùng instance nếu gethui == CoreGui)
+	local primaryNames = {"ModernDashboardHUB", "AdminLoginGUI", "MinhDucHubLoading"}
+	local foundByName = {}
+	local hasExistingGui = false
+	for _, gName in ipairs(primaryNames) do
+		local list = {}
+		local seenGuis = {}
+		for _, root in ipairs(roots) do
+			local okKids, kids = pcall(function() return root:GetChildren() end)
+			if okKids and type(kids) == "table" then
+				for _, child in ipairs(kids) do
+					if child and not seenGuis[child] and child.Name == gName and child:IsA("ScreenGui") then
+						seenGuis[child] = true
+						table.insert(list, child)
+					end
+				end
+			end
+		end
+		if #list > 0 then
+			hasExistingGui = true
+			-- Nếu vô tình còn bản trùng cũ hơn thì chỉ giữ lại cái đầu tiên, xóa các cái thừa
+			for i = 2, #list do
+				pcall(function() list[i]:Destroy() end)
+			end
+			foundByName[gName] = list[1]
+		end
+	end
+
+	-- Nếu ĐÃ CÓ GUI đang chạy: HỦY NGAY bản mới này, giữ nguyên đúng 1 GUI cũ!
+	if hasExistingGui then
+		local calledBring = false
+		if _bootEnv and type(_bootEnv.MinhDucHub_BringToFront) == "function" then
+			calledBring = pcall(_bootEnv.MinhDucHub_BringToFront)
+		elseif _G and type(_G.MinhDucHub_BringToFront) == "function" then
+			calledBring = pcall(_G.MinhDucHub_BringToFront)
+		end
+		if not calledBring then
+			local existingHub = foundByName["ModernDashboardHUB"]
+			if existingHub and existingHub.Enabled then
+				local mf = existingHub:FindFirstChild("MainFrame")
+				if mf then mf.Visible = true end
+			end
+		end
+		return
+	end
+
+	-- Chưa có GUI chính: dọn nốt các phần thừa mồ côi nếu bản trước bị tắt ngang
+	local orphanNames = {"HubNotificationSystem", "FloatControllerExternal", "MinhDucHubSounds"}
+	for _, root in ipairs(roots) do
+		for _, oName in ipairs(orphanNames) do
+			local okKids, kids = pcall(function() return root:GetChildren() end)
+			if okKids and type(kids) == "table" then
+				for _, child in ipairs(kids) do
+					if child and child.Name == oName then
+						pcall(function() child:Destroy() end)
+					end
+				end
+			end
+		end
+	end
+	if _bootEnv and type(_bootEnv.MinhDucHub_Cleanup) == "function" then
+		pcall(_bootEnv.MinhDucHub_Cleanup)
+	end
+	if _G and type(_G.MinhDucHub_Cleanup) == "function" and (not _bootEnv or _G.MinhDucHub_Cleanup ~= _bootEnv.MinhDucHub_Cleanup) then
+		pcall(_G.MinhDucHub_Cleanup)
+	end
+end
+
 local Runtime = {
 	token = "",
 	alive = true,
-	env = nil,
+	env = _bootEnv,
 	conns = {},
 	guis = {},
 	tempParts = {},
@@ -50,86 +139,7 @@ do
 	local okGuid, guid = pcall(function() return HttpService:GenerateGUID(false) end)
 	Runtime.token = (okGuid and guid and guid ~= "") and guid or (tostring(tick()) .. "_" .. tostring(math.random(100000, 999999)))
 
-	pcall(function()
-		if (typeof and typeof(getgenv) == "function") or (type and type(getgenv) == "function") then
-			Runtime.env = getgenv()
-		end
-	end)
-
 	local env = Runtime.env
-	-- Gọi cleanup của mọi bản cũ (ưu tiên cả getgenv và _G)
-	if env and type(env.MinhDucHub_Cleanup) == "function" then
-		Runtime.hadPrevCleanup = true
-		pcall(env.MinhDucHub_Cleanup)
-	end
-	if _G and type(_G.MinhDucHub_Cleanup) == "function" and (not env or _G.MinhDucHub_Cleanup ~= env.MinhDucHub_Cleanup) then
-		Runtime.hadPrevCleanup = true
-		pcall(_G.MinhDucHub_Cleanup)
-	end
-
-	-- Dọn sạch part tạm & ESP Highlight còn sót từ bản cũ
-	local function purgeMap(tbl)
-		if type(tbl) ~= "table" then return end
-		for k, v in pairs(tbl) do
-			if typeof and typeof(v) == "Instance" then
-				pcall(function() v:Destroy() end)
-			end
-			tbl[k] = nil
-		end
-	end
-	if env then
-		purgeMap(env.MinhDucHub_TempParts)
-		purgeMap(env.MinhDucHub_ActiveEsp)
-	end
-	if _G then
-		purgeMap(_G.MinhDucHub_TempParts)
-		purgeMap(_G.MinhDucHub_ActiveEsp)
-	end
-
-	-- Vòng lặp while quét sạch MỌI bản GUI trùng (kể cả bấm Execute 5-10 lần liên tiếp)
-	local guiNames = {"ModernDashboardHUB", "AdminLoginGUI", "MinhDucHubLoading", "HubNotificationSystem", "FloatControllerExternal", "MinhDucHubSounds"}
-	local roots = {CoreGui}
-	pcall(function()
-		if gethui then
-			local h = gethui()
-			if h and h ~= CoreGui then table.insert(roots, h) end
-		end
-	end)
-	pcall(function()
-		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-		if pg then table.insert(roots, pg) end
-	end)
-	for _, root in ipairs(roots) do
-		for _, gName in ipairs(guiNames) do
-			local guard = 0
-			while guard < 40 do
-				local okFind, old = pcall(function() return root:FindFirstChild(gName) end)
-				if not okFind or not old then break end
-				guard += 1
-				Runtime.cleanedCount += 1
-				pcall(function() old:Destroy() end)
-				if old.Parent == root then
-					-- Fallback nếu instance chưa detach kịp
-					pcall(function() old.Parent = nil end)
-					break
-				end
-			end
-		end
-	end
-
-	-- Nếu phát hiện bản cũ vừa bị xóa, quét nhẹ EspHl trên nhân vật người chơi
-	if Runtime.cleanedCount > 0 or Runtime.hadPrevCleanup then
-		pcall(function()
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p.Character then
-					local hl = p.Character:FindFirstChild("EspHl")
-					if hl then pcall(function() hl:Destroy() end) end
-				end
-			end
-		end)
-	end
-
-	-- Đóng dấu RunToken hiện tại ngay lập tức để vô hiệu hóa mọi bản đang chạy dở
 	if env then
 		env.MinhDucHub_RunId = Runtime.token
 		env.MinhDucHub_TempParts = Runtime.tempParts
@@ -174,7 +184,6 @@ do
 		end
 	end
 
-	-- Đăng ký cleanup sớm ngay từ đầu: nếu user bấm Execute lần 2 trong lúc đang tạo GUI thì bản 1 vẫn tự dọn sạch
 	local function earlyCleanup()
 		Runtime.alive = false
 		if Runtime.dexCleanup then pcall(Runtime.dexCleanup) end
@@ -188,6 +197,16 @@ do
 			Runtime.activeEsp[k] = nil
 		end
 		Runtime.destroyGuis()
+		if env and env.MinhDucHub_RunId == Runtime.token then
+			env.MinhDucHub_RunId = nil
+			env.MinhDucHub_Cleanup = nil
+			env.MinhDucHub_BringToFront = nil
+		end
+		if _G and _G.MinhDucHub_RunId == Runtime.token then
+			_G.MinhDucHub_RunId = nil
+			_G.MinhDucHub_Cleanup = nil
+			_G.MinhDucHub_BringToFront = nil
+		end
 	end
 	if env then env.MinhDucHub_Cleanup = earlyCleanup end
 	if _G then _G.MinhDucHub_Cleanup = earlyCleanup end
@@ -745,7 +764,10 @@ local function addGlassBevel(parent, radius)
 end
 
 local function isPasswordValid(raw)
-	local cleaned = string.upper(string.gsub(tostring(raw or ""), "%s+", ""))
+	local s = tostring(raw or "")
+	s = string.gsub(s, "\194\160", "")
+	s = string.gsub(s, "\226\128\139", "")
+	local cleaned = string.upper(string.gsub(s, "%s+", ""))
 	return string.find(cleaned, "MINHDUCHUB", 1, true) ~= nil
 end
 
@@ -1139,8 +1161,7 @@ do
 	PcBtn.TextColor3 = Theme.Text
 	PcBtn.Font = Enum.Font.GothamBold
 	PcBtn.TextSize = 12
-	PcBtn.Text = "💻 MÁY TÍNH
-(520 x 344)"
+	PcBtn.Text = "💻 MÁY TÍNH\n(520 x 344)"
 	PcBtn.ZIndex = 4
 	addCorner(PcBtn, 11)
 	addStroke(PcBtn, 1.1, false, Theme.Accent2, 0.35)
@@ -1153,8 +1174,7 @@ do
 	MobileBtn.TextColor3 = Theme.Accent
 	MobileBtn.Font = Enum.Font.GothamBold
 	MobileBtn.TextSize = 12
-	MobileBtn.Text = "📱 DI ĐỘNG
-(360 x 256)"
+	MobileBtn.Text = "📱 DI ĐỘNG\n(360 x 256)"
 	MobileBtn.ZIndex = 4
 	addCorner(MobileBtn, 11)
 	addStroke(MobileBtn, 1.1, false, Theme.Accent, 0.35)
@@ -3317,17 +3337,43 @@ do
 		pcall(function() if Runtime.loadingGui then Runtime.loadingGui:Destroy() end end)
 		pcall(function() if ScreenGui then ScreenGui:Destroy() end end)
 		Runtime.destroyGuis()
-		-- Chỉ xóa hook cleanup nếu vẫn là phiên hiện tại (tránh bản cũ xóa nhầm hook của bản mới)
+		-- Chỉ xóa hook nếu vẫn là phiên hiện tại (tránh bản cũ xóa nhầm hook của bản mới)
 		if Runtime.env and Runtime.env.MinhDucHub_RunId == Runtime.token then
+			Runtime.env.MinhDucHub_RunId = nil
 			Runtime.env.MinhDucHub_Cleanup = nil
+			Runtime.env.MinhDucHub_BringToFront = nil
 		end
 		if _G and _G.MinhDucHub_RunId == Runtime.token then
+			_G.MinhDucHub_RunId = nil
 			_G.MinhDucHub_Cleanup = nil
+			_G.MinhDucHub_BringToFront = nil
 		end
 	end
+
+	local function bringExistingToFront()
+		if not Runtime.isCurrent() then return end
+		if ScreenGui and ScreenGui.Parent and ScreenGui.Enabled then
+			if MainFrame and MainFrame.Parent then
+				MainFrame.Visible = true
+				popInFrame(MainFrame, 0.96)
+			end
+		elseif PassGui and PassGui.Parent and PassGui.Enabled then
+			if PassFrame and PassFrame.Parent then
+				popInFrame(PassFrame, 0.95)
+			end
+		end
+		createNotification("Đã hủy bản chạy lặp • Chỉ giữ lại 1 GUI đang mở!", "info")
+	end
+
 	if Runtime.isCurrent() then
-		if Runtime.env then Runtime.env.MinhDucHub_Cleanup = shutdownHub end
-		if _G then _G.MinhDucHub_Cleanup = shutdownHub end
+		if Runtime.env then
+			Runtime.env.MinhDucHub_Cleanup = shutdownHub
+			Runtime.env.MinhDucHub_BringToFront = bringExistingToFront
+		end
+		if _G then
+			_G.MinhDucHub_Cleanup = shutdownHub
+			_G.MinhDucHub_BringToFront = bringExistingToFront
+		end
 	end
 
 	DestroyBtn.Activated:Connect(shutdownHub)
@@ -3392,9 +3438,9 @@ end
 -- ==========================================
 do
 	local function tryLogin()
-		local rawPass = PassFrame:GetAttribute("RealPass")
-		if rawPass == nil or rawPass == "" then rawPass = PassInput.Text end
-		if isPasswordValid(rawPass) then
+		local attrPass = PassFrame:GetAttribute("RealPass")
+		local boxPass = PassInput.Text
+		if isPasswordValid(attrPass) or isPasswordValid(boxPass) then
 			playSound("Success", 0.35, 1.1)
 			PassFrame.Visible = false
 			DeviceFrame.Visible = true
