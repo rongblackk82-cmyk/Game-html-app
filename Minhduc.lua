@@ -1,14 +1,22 @@
 -- ============================================================
--- MINHDUC HUB V3.6 DELTA SMOOTH & SINGLE-INSTANCE X DEX PRO
--- Tối ưu chạy mượt trên Delta Mobile/PC & chỉ giữ lại 1 bản duy nhất
--- Thay đổi V3.6:
---   [SINGLE] RUN_TOKEN + while sweep xóa TOÀN BỘ bản trùng khi bấm nhiều lần
---   [SINGLE] Ngắt sạch mọi RBXScriptConnection, part tạm & ESP khi chạy lại / đóng
---   [DELTA]  Cache char/hum/hrp, dirty-check Speed/Jump/FOV/Noclip/Float
---   [DELTA]  Tự nghỉ FPS/Ping/RGB/Equalizer khi thu nhỏ HUB, Freecam dùng dt thật
---   [DELTA]  DEX RenderFolder chia lô & tìm kiếm BFS không gọi game:GetDescendants()
---   [KEEP]   Lưu/khôi phục JSON + getgenv() + SwitchRegistry + pass chứa MINHDUCHUB
--- Pass mặc định: chỉ cần chứa MINHDUCHUB
+-- MINHDUC HUB V3.4 PRO X DEX EXPLORER — OBSIDIAN GLASS EDITION
+-- Nâng cấp từ V3.3:
+--   1. [FIX TRIỆT ĐỂ] Lưu đầy đủ trạng thái TẤT CẢ công tắc bật/tắt vào SaveData.Toggles
+--      - Khôi phục tự động khi mở lại HUB (kể cả Fullbright, Float, Freecam, Speed, Jump, FOV, ESP, Noclip...)
+--      - Hỗ trợ tương thích ngược file lưu V3.3 cũ & kiểm tra kiểu dữ liệu chống lỗi JSON
+--      - Đồng bộ công tắc ngay lập tức kể cả trước khi bật "Lưu Cài Đặt"
+--      - Tự khôi phục giá trị gốc (WalkSpeed 16 / JumpPower 50 / FOV 70) khi tắt công tắc
+--      - Lưu thêm tọa độ "Lưu Vị Trí" (Tua ngược vị trí) qua CFrame serialization
+--   2. [GUI MỚI] Phong cách Obsidian Glass hiện đại:
+--      - Thẻ tính năng 2 dòng (tiêu đề + mô tả ngắn) dễ nhìn, hiệu ứng hover mượt
+--      - Công tắc có viền phát sáng & animation TweenService Quint mượt mà
+--      - Thanh hiển thị số tính năng đang bật & trạng thái Lưu ngay trên Sidebar
+--      - 6 bộ màu chủ đạo (Emerald, Cyan, Purple, Crimson, Sunset, Glacier)
+--      - Thanh âm lượng nhạc trực quan + hiệu ứng rung nhẹ khi sai mật khẩu
+--      - Nút "Lưu ngay" & "Tắt tất cả" trong tab Cài Đặt
+--   3. [FIX NHỎ] Sửa lỗi stale defaultVal trong ô nhập số & âm thanh nút Rejoin
+--   4. Giữ nguyên tối ưu <200 biến local, icon 8443428287, RightShift, DEX Pro
+-- Pass mặc định: MINHDUCHUB
 -- ============================================================
 
 local UserInputService = game:GetService("UserInputService")
@@ -23,257 +31,42 @@ local HttpService = game:GetService("HttpService")
 local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local StatsService = game:GetService("Stats")
-local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
-
--- ============================================================
--- QUẢN LÝ PHIÊN & CHỐNG TRÙNG TUYỆT ĐỐI (SINGLE-INSTANCE V3.6)
--- ============================================================
-local Runtime = {
-	token = "",
-	alive = true,
-	env = nil,
-	conns = {},
-	guis = {},
-	tempParts = {},
-	activeEsp = {},
-	cleanedCount = 0,
-	hadPrevCleanup = false,
-	screenGui = nil,
-	mainFrame = nil,
-	loadingGui = nil,
-	dexCleanup = nil,
-	char = nil,
-	hum = nil,
-	hrp = nil,
-}
-do
-	local okGuid, guid = pcall(function() return HttpService:GenerateGUID(false) end)
-	Runtime.token = (okGuid and guid and guid ~= "") and guid or (tostring(tick()) .. "_" .. tostring(math.random(100000, 999999)))
-
-	pcall(function()
-		if (typeof and typeof(getgenv) == "function") or (type and type(getgenv) == "function") then
-			Runtime.env = getgenv()
-		end
-	end)
-
-	local env = Runtime.env
-	-- Gọi cleanup của mọi bản cũ (ưu tiên cả getgenv và _G)
-	if env and type(env.MinhDucHub_Cleanup) == "function" then
-		Runtime.hadPrevCleanup = true
-		pcall(env.MinhDucHub_Cleanup)
-	end
-	if _G and type(_G.MinhDucHub_Cleanup) == "function" and (not env or _G.MinhDucHub_Cleanup ~= env.MinhDucHub_Cleanup) then
-		Runtime.hadPrevCleanup = true
-		pcall(_G.MinhDucHub_Cleanup)
-	end
-
-	-- Dọn sạch part tạm & ESP Highlight còn sót từ bản cũ
-	local function purgeMap(tbl)
-		if type(tbl) ~= "table" then return end
-		for k, v in pairs(tbl) do
-			if typeof and typeof(v) == "Instance" then
-				pcall(function() v:Destroy() end)
-			end
-			tbl[k] = nil
-		end
-	end
-	if env then
-		purgeMap(env.MinhDucHub_TempParts)
-		purgeMap(env.MinhDucHub_ActiveEsp)
-	end
-	if _G then
-		purgeMap(_G.MinhDucHub_TempParts)
-		purgeMap(_G.MinhDucHub_ActiveEsp)
-	end
-
-	-- Vòng lặp while quét sạch MỌI bản GUI trùng (kể cả bấm Execute 5-10 lần liên tiếp)
-	local guiNames = {"ModernDashboardHUB", "AdminLoginGUI", "MinhDucHubLoading", "HubNotificationSystem", "FloatControllerExternal", "MinhDucHubSounds"}
-	local roots = {CoreGui}
-	pcall(function()
-		if gethui then
-			local h = gethui()
-			if h and h ~= CoreGui then table.insert(roots, h) end
-		end
-	end)
-	pcall(function()
-		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-		if pg then table.insert(roots, pg) end
-	end)
-	for _, root in ipairs(roots) do
-		for _, gName in ipairs(guiNames) do
-			local guard = 0
-			while guard < 40 do
-				local okFind, old = pcall(function() return root:FindFirstChild(gName) end)
-				if not okFind or not old then break end
-				guard += 1
-				Runtime.cleanedCount += 1
-				pcall(function() old:Destroy() end)
-				if old.Parent == root then
-					-- Fallback nếu instance chưa detach kịp
-					pcall(function() old.Parent = nil end)
-					break
-				end
-			end
-		end
-	end
-
-	-- Nếu phát hiện bản cũ vừa bị xóa, quét nhẹ EspHl trên nhân vật người chơi
-	if Runtime.cleanedCount > 0 or Runtime.hadPrevCleanup then
-		pcall(function()
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p.Character then
-					local hl = p.Character:FindFirstChild("EspHl")
-					if hl then pcall(function() hl:Destroy() end) end
-				end
-			end
-		end)
-	end
-
-	-- Đóng dấu RunToken hiện tại ngay lập tức để vô hiệu hóa mọi bản đang chạy dở
-	if env then
-		env.MinhDucHub_RunId = Runtime.token
-		env.MinhDucHub_TempParts = Runtime.tempParts
-		env.MinhDucHub_ActiveEsp = Runtime.activeEsp
-	end
-	if _G then
-		_G.MinhDucHub_RunId = Runtime.token
-		_G.MinhDucHub_TempParts = Runtime.tempParts
-		_G.MinhDucHub_ActiveEsp = Runtime.activeEsp
-	end
-
-	Runtime.isCurrent = function()
-		if not Runtime.alive then return false end
-		if Runtime.env and Runtime.env.MinhDucHub_RunId ~= Runtime.token then return false end
-		if _G and _G.MinhDucHub_RunId ~= Runtime.token then return false end
-		return true
-	end
-
-	Runtime.trackConn = function(conn)
-		if conn then table.insert(Runtime.conns, conn) end
-		return conn
-	end
-
-	Runtime.trackPart = function(part)
-		if part then Runtime.tempParts[part] = part end
-		return part
-	end
-
-	Runtime.disconnectAll = function()
-		for i = #Runtime.conns, 1, -1 do
-			local c = Runtime.conns[i]
-			if c then pcall(function() c:Disconnect() end) end
-			Runtime.conns[i] = nil
-		end
-	end
-
-	Runtime.destroyGuis = function()
-		for i = #Runtime.guis, 1, -1 do
-			local g = Runtime.guis[i]
-			if g then pcall(function() g:Destroy() end) end
-			Runtime.guis[i] = nil
-		end
-	end
-
-	-- Đăng ký cleanup sớm ngay từ đầu: nếu user bấm Execute lần 2 trong lúc đang tạo GUI thì bản 1 vẫn tự dọn sạch
-	local function earlyCleanup()
-		Runtime.alive = false
-		if Runtime.dexCleanup then pcall(Runtime.dexCleanup) end
-		Runtime.disconnectAll()
-		for k, p in pairs(Runtime.tempParts) do
-			if p then pcall(function() p:Destroy() end) end
-			Runtime.tempParts[k] = nil
-		end
-		for k, hl in pairs(Runtime.activeEsp) do
-			if hl then pcall(function() hl:Destroy() end) end
-			Runtime.activeEsp[k] = nil
-		end
-		Runtime.destroyGuis()
-	end
-	if env then env.MinhDucHub_Cleanup = earlyCleanup end
-	if _G then _G.MinhDucHub_Cleanup = earlyCleanup end
-
-	Runtime.refreshChar = function(c)
-		local char = c or LocalPlayer.Character
-		Runtime.char = char
-		if char then
-			Runtime.hum = char:FindFirstChildOfClass("Humanoid")
-			Runtime.hrp = char:FindFirstChild("HumanoidRootPart")
-		else
-			Runtime.hum = nil
-			Runtime.hrp = nil
-		end
-		return Runtime.char, Runtime.hum, Runtime.hrp
-	end
-	Runtime.refreshChar(LocalPlayer.Character)
-end
+local LocalPlayer = Players.LocalPlayer
 
 -- ==========================================
--- HỆ THỐNG LƯU CÀI ĐẶT & CÔNG TẮC (PERSISTENCE V3.5)
+-- HỆ THỐNG LƯU CÀI ĐẶT & CÔNG TẮC (PERSISTENCE V3.4)
 -- ==========================================
 local SAVE_FILE = "MinhDucHub_Save.json"
-local FileIO = {
-	write = nil,
-	read = nil,
-	isfile = nil,
-	del = nil,
-	env = nil,
-	lastStatus = "idle",
-}
-do
-	local function getFn(name)
-		local env = nil
-		pcall(function()
-			if (typeof and typeof(getgenv) == "function") or (type and type(getgenv) == "function") then
-				env = getgenv()
-			end
-		end)
-		FileIO.env = env
-		if env and type(env[name]) == "function" then return env[name] end
-		local g = _G and _G[name]
-		if type(g) == "function" then return g end
-		local ok, val = pcall(function()
-			if name == "writefile" then return writefile end
-			if name == "readfile" then return readfile end
-			if name == "isfile" then return isfile end
-			if name == "delfile" then return delfile end
-			return nil
-		end)
-		if ok and type(val) == "function" then return val end
-		return nil
-	end
-	FileIO.write = getFn("writefile")
-	FileIO.read = getFn("readfile")
-	FileIO.isfile = getFn("isfile")
-	FileIO.del = getFn("delfile")
-end
-local canFileIO = (FileIO.write ~= nil) and (FileIO.read ~= nil)
+local canFileIO = (typeof(writefile) == "function")
+	and (typeof(readfile) == "function")
+	and (typeof(isfile) == "function")
 
-local DEFAULT_TOGGLES = {
-	speedActive = false,
-	jumpActive = false,
-	isFreecam = false,
-	floatEnabled = false,
-	infJumpEnabled = false,
-	autoStandEnabled = false,
-	noclipEnabled = false,
-	respawnEnabled = false,
-	espEnabled = false,
-	playerEspEnabled = false,
-	fullbrightEnabled = false,
-	fovActive = false,
-	antiAfkEnabled = false,
+local TOGGLE_KEYS = {
+	"speedActive",
+	"jumpActive",
+	"fovActive",
+	"isFreecam",
+	"floatEnabled",
+	"infJumpEnabled",
+	"autoStandEnabled",
+	"noclipEnabled",
+	"respawnEnabled",
+	"espEnabled",
+	"playerEspEnabled",
+	"fullbrightEnabled",
+	"antiAfkEnabled",
 }
 
-local function cloneBoolTable(src)
-	local out = {}
-	for k, v in pairs(src) do
-		out[k] = (v == true)
+local function makeDefaultToggles()
+	local t = {}
+	for _, key in ipairs(TOGGLE_KEYS) do
+		t[key] = false
 	end
-	return out
+	return t
 end
 
 local SaveData = {
-	Version = "3.6",
+	Version = "3.4",
 	SaveEnabled = false,
 	SoundEnabled = true,
 	RGBEnabled = true,
@@ -290,219 +83,110 @@ local SaveData = {
 	WinH = nil,
 	WinX = nil,
 	WinY = nil,
-	Toggles = cloneBoolTable(DEFAULT_TOGGLES),
+	SavedPos = nil,
+	Toggles = makeDefaultToggles(),
 }
 
-local function toBool(v)
-	if v == true or v == "true" or v == 1 then return true end
-	return false
-end
-
-local function applyDecodedConfig(decoded)
-	if type(decoded) ~= "table" then return false end
-	if not toBool(decoded.SaveEnabled) then return false end
-
-	local allowedSimple = {
-		"SoundEnabled", "RGBEnabled", "ThemeName",
-		"SpeedVal", "JumpVal", "FovVal", "FreecamSpeedVal", "FloatSpeedVal",
-		"MusicId", "MusicVolume", "MusicLooped",
-		"WinW", "WinH", "WinX", "WinY",
-	}
-	SaveData.SaveEnabled = true
-	for _, key in ipairs(allowedSimple) do
-		if decoded[key] ~= nil then
-			if key == "SoundEnabled" or key == "RGBEnabled" or key == "MusicLooped" then
-				SaveData[key] = toBool(decoded[key])
-			else
-				SaveData[key] = decoded[key]
-			end
-		end
+local function loadSavedData()
+	if not canFileIO then return false end
+	local ok, exists = pcall(isfile, SAVE_FILE)
+	if not ok or not exists then return false end
+	local okRead, raw = pcall(readfile, SAVE_FILE)
+	if not okRead or type(raw) ~= "string" or raw == "" then return false end
+	local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+	if not (okDec and type(decoded) == "table" and decoded.SaveEnabled == true) then
+		return false
 	end
 
-	-- Khôi phục toàn bộ bảng công tắc tính năng (tương thích file V3.3 - V3.6)
+	SaveData.SaveEnabled = true
+	if type(decoded.SoundEnabled) == "boolean" then SaveData.SoundEnabled = decoded.SoundEnabled end
+	if type(decoded.RGBEnabled) == "boolean" then SaveData.RGBEnabled = decoded.RGBEnabled end
+	if type(decoded.ThemeName) == "string" then SaveData.ThemeName = decoded.ThemeName end
+
+	if type(decoded.SpeedVal) == "number" then SaveData.SpeedVal = decoded.SpeedVal end
+	if type(decoded.JumpVal) == "number" then SaveData.JumpVal = decoded.JumpVal end
+	if type(decoded.FovVal) == "number" then SaveData.FovVal = math.clamp(decoded.FovVal, 30, 120) end
+	if type(decoded.FreecamSpeedVal) == "number" then SaveData.FreecamSpeedVal = decoded.FreecamSpeedVal end
+	if type(decoded.FloatSpeedVal) == "number" then SaveData.FloatSpeedVal = decoded.FloatSpeedVal end
+
+	if type(decoded.MusicId) == "string" then SaveData.MusicId = decoded.MusicId end
+	if type(decoded.MusicVolume) == "number" then SaveData.MusicVolume = math.clamp(decoded.MusicVolume, 0, 2) end
+	if type(decoded.MusicLooped) == "boolean" then SaveData.MusicLooped = decoded.MusicLooped end
+
+	if type(decoded.WinW) == "number" then SaveData.WinW = decoded.WinW end
+	if type(decoded.WinH) == "number" then SaveData.WinH = decoded.WinH end
+	if type(decoded.WinX) == "number" then SaveData.WinX = decoded.WinX end
+	if type(decoded.WinY) == "number" then SaveData.WinY = decoded.WinY end
+
+	if type(decoded.SavedPos) == "table"
+		and type(decoded.SavedPos.X) == "number"
+		and type(decoded.SavedPos.Y) == "number"
+		and type(decoded.SavedPos.Z) == "number" then
+		SaveData.SavedPos = decoded.SavedPos
+	end
+
+	-- Khôi phục toàn bộ trạng thái công tắc bật/tắt (tương thích ngược V3.3)
 	if type(decoded.Toggles) == "table" then
-		for k in pairs(DEFAULT_TOGGLES) do
-			if decoded.Toggles[k] ~= nil then
-				SaveData.Toggles[k] = toBool(decoded.Toggles[k])
+		for _, key in ipairs(TOGGLE_KEYS) do
+			if type(decoded.Toggles[key]) == "boolean" then
+				SaveData.Toggles[key] = decoded.Toggles[key]
 			end
 		end
 	else
-		for k in pairs(DEFAULT_TOGGLES) do
-			if decoded[k] ~= nil then
-				SaveData.Toggles[k] = toBool(decoded[k])
+		-- Phòng trường hợp người dùng nâng cấp từ JSON có key phẳng
+		for _, key in ipairs(TOGGLE_KEYS) do
+			if type(decoded[key]) == "boolean" then
+				SaveData.Toggles[key] = decoded[key]
 			end
 		end
 	end
-	return true
-end
 
-local function loadSavedData()
-	-- 1. Thử đọc file JSON trên executor (không phụ thuộc cứng vào isfile)
-	if canFileIO then
-		local shouldTryRead = true
-		if FileIO.isfile then
-			local okEx, exists = pcall(FileIO.isfile, SAVE_FILE)
-			-- Chỉ bỏ qua khi isfile thành công rõ ràng và trả về false? Không: một số executor báo false sai nên vẫn đọc thử bằng pcall!
-			if okEx and exists == true then
-				shouldTryRead = true
-			end
-		end
-		if shouldTryRead then
-			local okRead, raw = pcall(FileIO.read, SAVE_FILE)
-			if okRead and type(raw) == "string" and raw ~= "" then
-				-- Loại bỏ UTF-8 BOM & khoảng trắng thừa
-				raw = string.gsub(raw, "^\239\187\191", "")
-				raw = string.match(raw, "^%s*(.-)%s*$") or ""
-				if raw ~= "" then
-					local okDec, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
-					if okDec and applyDecodedConfig(decoded) then
-						FileIO.lastStatus = "file_loaded"
-						return true
-					end
-				end
-			end
-		end
-	end
-	-- 2. Dự phòng bộ nhớ getgenv() khi chạy lại script trong cùng phiên hoặc executor chặn file I/O
-	if FileIO.env and type(FileIO.env.MinhDucHub_SavedConfig) == "table" then
-		if applyDecodedConfig(FileIO.env.MinhDucHub_SavedConfig) then
-			FileIO.lastStatus = "mem_loaded"
-			return true
-		end
-	end
-	return false
+	return true
 end
 
 local LoadedFromSave = loadSavedData()
 
-local State = {
-	SpeedVal = tonumber(SaveData.SpeedVal) or 16,
-	JumpVal = tonumber(SaveData.JumpVal) or 50,
-	FovVal = tonumber(SaveData.FovVal) or 90,
-	FreecamSpeedVal = tonumber(SaveData.FreecamSpeedVal) or 50,
-	floatMoveSpeed = tonumber(SaveData.FloatSpeedVal) or 0.8,
-	currentFloatHeight = 0,
-	isHoldingUp = false,
-	isHoldingDown = false,
-	SavedLocation = nil,
-	-- Khôi phục tất cả công tắc nếu đã lưu trước đó
-	speedActive = LoadedFromSave and SaveData.Toggles.speedActive == true or false,
-	jumpActive = LoadedFromSave and SaveData.Toggles.jumpActive == true or false,
-	isFreecam = LoadedFromSave and SaveData.Toggles.isFreecam == true or false,
-	floatEnabled = LoadedFromSave and SaveData.Toggles.floatEnabled == true or false,
-	infJumpEnabled = LoadedFromSave and SaveData.Toggles.infJumpEnabled == true or false,
-	autoStandEnabled = LoadedFromSave and SaveData.Toggles.autoStandEnabled == true or false,
-	noclipEnabled = LoadedFromSave and SaveData.Toggles.noclipEnabled == true or false,
-	respawnEnabled = LoadedFromSave and SaveData.Toggles.respawnEnabled == true or false,
-	espEnabled = LoadedFromSave and SaveData.Toggles.espEnabled == true or false,
-	playerEspEnabled = LoadedFromSave and SaveData.Toggles.playerEspEnabled == true or false,
-	fullbrightEnabled = LoadedFromSave and SaveData.Toggles.fullbrightEnabled == true or false,
-	fovActive = LoadedFromSave and SaveData.Toggles.fovActive == true or false,
-	antiAfkEnabled = LoadedFromSave and SaveData.Toggles.antiAfkEnabled == true or false,
-}
-
-local function countActiveFeatures()
-	local n = 0
-	for k in pairs(DEFAULT_TOGGLES) do
-		if State[k] == true then n += 1 end
-	end
-	return n
-end
-
-local function syncStateToSaveData()
-	SaveData.Version = "3.6"
-	SaveData.SpeedVal = State.SpeedVal
-	SaveData.JumpVal = State.JumpVal
-	SaveData.FovVal = State.FovVal
-	SaveData.FreecamSpeedVal = State.FreecamSpeedVal
-	SaveData.FloatSpeedVal = State.floatMoveSpeed
-	for k in pairs(DEFAULT_TOGGLES) do
-		SaveData.Toggles[k] = (State[k] == true)
-	end
-end
-
-local function makeSaveSnapshot()
-	local snap = {
-		Version = SaveData.Version,
-		SaveEnabled = SaveData.SaveEnabled,
-		SoundEnabled = SaveData.SoundEnabled,
-		RGBEnabled = SaveData.RGBEnabled,
-		ThemeName = SaveData.ThemeName,
-		SpeedVal = SaveData.SpeedVal,
-		JumpVal = SaveData.JumpVal,
-		FovVal = SaveData.FovVal,
-		FreecamSpeedVal = SaveData.FreecamSpeedVal,
-		FloatSpeedVal = SaveData.FloatSpeedVal,
-		MusicId = SaveData.MusicId,
-		MusicVolume = SaveData.MusicVolume,
-		MusicLooped = SaveData.MusicLooped,
-		WinW = SaveData.WinW,
-		WinH = SaveData.WinH,
-		WinX = SaveData.WinX,
-		WinY = SaveData.WinY,
-		Toggles = cloneBoolTable(SaveData.Toggles),
-	}
-	return snap
-end
-
-local updateSaveUI = function() end
-local updateActiveCountUI = function() end
-local SwitchRegistry = {}
-
-local function writeSaveFile()
-	syncStateToSaveData()
-	if not SaveData.SaveEnabled then
-		FileIO.lastStatus = "off"
-		updateSaveUI()
-		updateActiveCountUI()
-		return false
-	end
-	local snapshot = makeSaveSnapshot()
-	-- Lưu dự phòng trong bộ nhớ phiên executor
-	if FileIO.env then
-		FileIO.env.MinhDucHub_SavedConfig = snapshot
-	end
-	local okFile = false
-	if canFileIO then
-		local okEnc, encoded = pcall(function() return HttpService:JSONEncode(snapshot) end)
-		if okEnc and type(encoded) == "string" then
-			okFile = pcall(FileIO.write, SAVE_FILE, encoded)
-		end
-		FileIO.lastStatus = okFile and "file_ok" or "file_err"
-	else
-		FileIO.lastStatus = FileIO.env and "mem_ok" or "no_io"
-	end
-	updateSaveUI()
-	updateActiveCountUI()
-	return okFile or (FileIO.env ~= nil)
-end
-
-local function deleteSaveFile()
-	if FileIO.env then
-		FileIO.env.MinhDucHub_SavedConfig = nil
-	end
-	FileIO.lastStatus = "off"
+local function writeSaveFile(force)
 	if not canFileIO then return false end
+	if not force and not SaveData.SaveEnabled then return false end
+	SaveData.Version = "3.4"
 	local ok = pcall(function()
-		if FileIO.del then
-			FileIO.del(SAVE_FILE)
-		else
-			FileIO.write(SAVE_FILE, "")
-		end
+		writefile(SAVE_FILE, HttpService:JSONEncode(SaveData))
 	end)
 	return ok
 end
 
+local function deleteSaveFile()
+	if not canFileIO then return end
+	pcall(function()
+		if typeof(delfile) == "function" and isfile(SAVE_FILE) then
+			delfile(SAVE_FILE)
+		else
+			writefile(SAVE_FILE, "")
+		end
+	end)
+end
+
+local function countActiveToggles()
+	local n = 0
+	for _, key in ipairs(TOGGLE_KEYS) do
+		if SaveData.Toggles[key] == true then
+			n += 1
+		end
+	end
+	return n
+end
+
 -- ==========================================
--- CẤU HÌNH THEME, ÂM THANH & HIỆU ỨNG DECOR
+-- CẤU HÌNH THEME OBSIDIAN GLASS & ÂM THANH UI
 -- ==========================================
 local PresetThemes = {
-	{Name = "Emerald", C1 = Color3.fromRGB(0, 235, 155), C2 = Color3.fromRGB(0, 175, 255)},
-	{Name = "Cyan",    C1 = Color3.fromRGB(0, 212, 255), C2 = Color3.fromRGB(95, 125, 255)},
-	{Name = "Purple",  C1 = Color3.fromRGB(185, 95, 255), C2 = Color3.fromRGB(255, 85, 185)},
-	{Name = "Crimson", C1 = Color3.fromRGB(255, 78, 98),  C2 = Color3.fromRGB(255, 155, 58)},
-	{Name = "Amber",   C1 = Color3.fromRGB(255, 195, 45), C2 = Color3.fromRGB(255, 115, 45)},
-	{Name = "Rose",    C1 = Color3.fromRGB(255, 105, 180), C2 = Color3.fromRGB(165, 95, 255)},
+	{Name = "Emerald", C1 = Color3.fromRGB(16, 230, 152), C2 = Color3.fromRGB(14, 175, 240)},
+	{Name = "Cyan",    C1 = Color3.fromRGB(28, 212, 255), C2 = Color3.fromRGB(92, 130, 255)},
+	{Name = "Purple",  C1 = Color3.fromRGB(186, 108, 255), C2 = Color3.fromRGB(255, 96, 184)},
+	{Name = "Crimson", C1 = Color3.fromRGB(255, 86, 104), C2 = Color3.fromRGB(255, 156, 68)},
+	{Name = "Sunset",  C1 = Color3.fromRGB(255, 168, 52), C2 = Color3.fromRGB(255, 88, 120)},
+	{Name = "Glacier", C1 = Color3.fromRGB(160, 224, 255), C2 = Color3.fromRGB(92, 168, 255)},
 }
 
 local function getThemeByName(name)
@@ -515,25 +199,32 @@ end
 local initTheme = getThemeByName(SaveData.ThemeName)
 
 local Theme = {
-	Bg = Color3.fromRGB(10, 12, 19),
-	Sidebar = Color3.fromRGB(8, 9, 15),
-	Card = Color3.fromRGB(17, 20, 30),
-	CardHover = Color3.fromRGB(25, 29, 43),
-	Input = Color3.fromRGB(22, 25, 37),
-	Divider = Color3.fromRGB(44, 50, 72),
-	Text = Color3.fromRGB(241, 245, 255),
-	Muted = Color3.fromRGB(142, 152, 176),
+	Bg = Color3.fromRGB(9, 11, 16),
+	BgElevated = Color3.fromRGB(13, 16, 24),
+	Sidebar = Color3.fromRGB(7, 9, 13),
+	Card = Color3.fromRGB(16, 19, 28),
+	CardHover = Color3.fromRGB(23, 28, 41),
+	Input = Color3.fromRGB(11, 14, 21),
+	BorderSubtle = Color3.fromRGB(48, 56, 78),
+	SwitchOff = Color3.fromRGB(36, 42, 58),
+	Text = Color3.fromRGB(242, 246, 255),
+	SubText = Color3.fromRGB(148, 158, 182),
+	Muted = Color3.fromRGB(114, 124, 148),
 	Accent = initTheme.C1,
 	Accent2 = initTheme.C2,
-	Danger = Color3.fromRGB(240, 72, 88),
-	Warning = Color3.fromRGB(255, 196, 54),
-	SwitchOff = Color3.fromRGB(38, 43, 58),
+	Danger = Color3.fromRGB(238, 72, 88),
+	Warning = Color3.fromRGB(255, 196, 62),
+	Success = Color3.fromRGB(24, 204, 138),
 }
 
-local SoundEnabled = SaveData.SoundEnabled ~= false
-local RGBEnabled = SaveData.RGBEnabled ~= false
-local HubAlive = true
-local isResizingGlobal = false
+local Runtime = {
+	SoundEnabled = SaveData.SoundEnabled,
+	RGBEnabled = SaveData.RGBEnabled,
+	HubAlive = true,
+	IsResizing = false,
+	LoadedCount = 0,
+	CurrentRgbColor = initTheme.C1,
+}
 
 local SoundIds = {
 	Click = "rbxassetid://6895079853",
@@ -549,7 +240,6 @@ local function safeParentGui(gui, displayOrder)
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.DisplayOrder = displayOrder or 999
 	pcall(function() gui.IgnoreGuiInset = true end)
-	pcall(function() gui:SetAttribute("RunToken", Runtime.token) end)
 	local ok = pcall(function()
 		if gethui then
 			gui.Parent = gethui()
@@ -564,23 +254,20 @@ local function safeParentGui(gui, displayOrder)
 		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5)
 		if pg then gui.Parent = pg end
 	end
-	table.insert(Runtime.guis, gui)
 end
 
 local SoundContainer = Instance.new("Folder")
 SoundContainer.Name = "MinhDucHubSounds"
-pcall(function() SoundContainer:SetAttribute("RunToken", Runtime.token) end)
 pcall(function() SoundContainer.Parent = CoreGui end)
 if not SoundContainer.Parent then
 	pcall(function() SoundContainer.Parent = LocalPlayer:WaitForChild("PlayerGui", 5) end)
 end
-table.insert(Runtime.guis, SoundContainer)
 
 local function playSound(kind, volume, pitch)
-	if not SoundEnabled or not Runtime.isCurrent() then return end
+	if not Runtime.SoundEnabled or not Runtime.HubAlive then return end
 	local s = Instance.new("Sound")
 	s.SoundId = SoundIds[kind] or SoundIds.Click
-	s.Volume = volume or 0.32
+	s.Volume = volume or 0.35
 	s.PlaybackSpeed = pitch or 1
 	s.Parent = SoundContainer
 	pcall(function() s:Play() end)
@@ -589,35 +276,27 @@ end
 
 local MusicSound = Instance.new("Sound")
 MusicSound.Name = "MinhDucMusicPlayer"
-MusicSound.Volume = tonumber(SaveData.MusicVolume) or 0.5
-MusicSound.Looped = (SaveData.MusicLooped ~= false)
+MusicSound.Volume = SaveData.MusicVolume
+MusicSound.Looped = SaveData.MusicLooped
 MusicSound.Parent = SoundContainer
 
 local AllStrokes = {}
 local AccentObjects = {}
-local AccentGradients = {}
-local ActiveSwitchTracks = {}
-local ThemeButtons = {}
+local ActiveSwitches = {}
+local SwitchControllers = {}
+local StatusCallbacks = {}
 
-local function registerStroke(stroke)
-	table.insert(AllStrokes, stroke)
+local function registerStroke(stroke, isSoft)
+	table.insert(AllStrokes, {Obj = stroke, Soft = isSoft == true})
 end
+
 local function registerAccent(obj, prop)
 	table.insert(AccentObjects, {Obj = obj, Prop = prop})
 end
-local function registerGradient(grad)
-	table.insert(AccentGradients, grad)
-end
-local function registerSwitchTrack(btn, getState)
-	table.insert(ActiveSwitchTracks, {Btn = btn, GetState = getState})
-end
 
-local function updateThemeButtonHighlights()
-	for name, stroke in pairs(ThemeButtons) do
-		if stroke and stroke.Parent then
-			stroke.Transparency = (name == SaveData.ThemeName) and 0 or 0.85
-			stroke.Thickness = (name == SaveData.ThemeName) and 2.2 or 1
-		end
+local function refreshStatusUI()
+	for _, fn in ipairs(StatusCallbacks) do
+		pcall(fn)
 	end
 end
 
@@ -628,55 +307,55 @@ local function applyThemeAccent(color1, color2, themeName)
 		SaveData.ThemeName = themeName
 		writeSaveFile()
 	end
-	for _, item in ipairs(AccentObjects) do
+	for i = #AccentObjects, 1, -1 do
+		local item = AccentObjects[i]
 		if item.Obj and item.Obj.Parent then
 			item.Obj[item.Prop] = color1
+		else
+			table.remove(AccentObjects, i)
 		end
 	end
-	for _, grad in ipairs(AccentGradients) do
-		if grad and grad.Parent then
-			grad.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, color1),
-				ColorSequenceKeypoint.new(1, color2 or color1),
-			})
+	for i = #ActiveSwitches, 1, -1 do
+		local sw = ActiveSwitches[i]
+		if sw.Btn and sw.Btn.Parent then
+			if sw.IsOn() then
+				sw.Btn.BackgroundColor3 = color1
+				if sw.Stroke then sw.Stroke.Color = color1 end
+			end
+		else
+			table.remove(ActiveSwitches, i)
 		end
 	end
-	for _, sw in ipairs(ActiveSwitchTracks) do
-		if sw.Btn and sw.Btn.Parent and sw.GetState() then
-			sw.Btn.BackgroundColor3 = color1
-		end
-	end
-	if not RGBEnabled then
-		for _, stroke in ipairs(AllStrokes) do
-			if stroke and stroke.Parent then
-				stroke.Color = color1
+	if not Runtime.RGBEnabled then
+		for i = #AllStrokes, 1, -1 do
+			local entry = AllStrokes[i]
+			if entry.Obj and entry.Obj.Parent then
+				entry.Obj.Color = entry.Soft and Theme.BorderSubtle or color1
+			else
+				table.remove(AllStrokes, i)
 			end
 		end
 	end
-	updateThemeButtonHighlights()
+	refreshStatusUI()
 end
 
 task.spawn(function()
 	local hue = 0
-	while Runtime.isCurrent() do
-		local mf = Runtime.mainFrame
-		local sg = Runtime.screenGui
-		local shouldAnimate = RGBEnabled and (not sg or not sg.Enabled or (mf and mf.Visible))
-		if shouldAnimate then
-			hue = (hue + 0.007) % 1
-			local color = Color3.fromHSV(hue, 0.78, 0.96)
+	while Runtime.HubAlive do
+		if Runtime.RGBEnabled then
+			hue = (hue + 0.0022) % 1
+			local color = Color3.fromHSV(hue, 0.72, 0.96)
+			Runtime.CurrentRgbColor = color
 			for i = #AllStrokes, 1, -1 do
-				local stroke = AllStrokes[i]
-				if stroke and stroke.Parent then
-					stroke.Color = color
+				local entry = AllStrokes[i]
+				if entry.Obj and entry.Obj.Parent then
+					entry.Obj.Color = color
 				else
 					table.remove(AllStrokes, i)
 				end
 			end
-			task.wait(0.08)
-		else
-			task.wait(0.28)
 		end
+		task.wait(0.025)
 	end
 end)
 
@@ -687,18 +366,18 @@ local function addCorner(parent, radius)
 	return c
 end
 
-local function addStroke(parent, thickness, useRgb, color, transparency)
+local function addStroke(parent, thickness, useRgb, color, transparency, isSoft)
 	local st = Instance.new("UIStroke")
-	st.Thickness = thickness or 1.1
-	st.Color = color or Theme.Accent
+	st.Thickness = thickness or 1
+	st.Color = color or (isSoft and Theme.BorderSubtle or Theme.Accent)
 	st.Transparency = transparency or 0.25
 	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	st.Parent = parent
-	if useRgb then registerStroke(st) end
+	if useRgb then registerStroke(st, isSoft) end
 	return st
 end
 
-local function addGradient(parent, c1, c2, rotation, trackAccent)
+local function addGradient(parent, c1, c2, rotation)
 	local g = Instance.new("UIGradient")
 	g.Color = ColorSequence.new({
 		ColorSequenceKeypoint.new(0, c1),
@@ -706,85 +385,34 @@ local function addGradient(parent, c1, c2, rotation, trackAccent)
 	})
 	g.Rotation = rotation or 0
 	g.Parent = parent
-	if trackAccent then registerGradient(g) end
 	return g
-end
-
-local function addTopAccentLine(parent)
-	local line = Instance.new("Frame", parent)
-	line.Name = "TopAccentLine"
-	line.Size = UDim2.new(0.86, 0, 0, 2)
-	line.Position = UDim2.new(0.07, 0, 0, 0)
-	line.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	line.BorderSizePixel = 0
-	line.Active = false
-	line.ZIndex = 12
-	addCorner(line, 2)
-	local grad = addGradient(line, Theme.Accent, Theme.Accent2, 0, true)
-	grad.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.16, 0.05),
-		NumberSequenceKeypoint.new(0.84, 0.05),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	return line
-end
-
-local function addGlassBevel(parent, radius)
-	local bevel = Instance.new("Frame", parent)
-	bevel.Name = "GlassBevel"
-	bevel.Size = UDim2.new(1, -2, 1, -2)
-	bevel.Position = UDim2.new(0, 1, 0, 1)
-	bevel.BackgroundTransparency = 1
-	bevel.BorderSizePixel = 0
-	bevel.Active = false
-	bevel.ZIndex = math.min((parent.ZIndex or 1) + 1, 9)
-	addCorner(bevel, math.max(4, (radius or 14) - 1))
-	addStroke(bevel, 1, false, Color3.fromRGB(255, 255, 255), 0.91)
-	return bevel
-end
-
-local function isPasswordValid(raw)
-	local cleaned = string.upper(string.gsub(tostring(raw or ""), "%s+", ""))
-	return string.find(cleaned, "MINHDUCHUB", 1, true) ~= nil
-end
-
-local function popInFrame(frame, startScale)
-	pcall(function()
-		local sc = frame:FindFirstChildOfClass("UIScale")
-		if not sc then
-			sc = Instance.new("UIScale", frame)
-		end
-		sc.Scale = startScale or 0.93
-		TweenService:Create(sc, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
-	end)
 end
 
 local function addButtonFX(btn, hoverColor, normalColor, soundKind)
 	btn.AutoButtonColor = false
 	if normalColor and hoverColor then
 		btn.MouseEnter:Connect(function()
-			TweenService:Create(btn, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {BackgroundColor3 = hoverColor}):Play()
+			TweenService:Create(btn, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundColor3 = hoverColor}):Play()
 		end)
 		btn.MouseLeave:Connect(function()
-			TweenService:Create(btn, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {BackgroundColor3 = normalColor}):Play()
+			TweenService:Create(btn, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundColor3 = normalColor}):Play()
 		end)
 	end
 	btn.Activated:Connect(function()
-		playSound(soundKind or "Click", 0.28, 1.05)
+		playSound(soundKind or "Click", 0.3, 1.05)
 	end)
 end
 
 -- ==========================================
--- HỆ THỐNG THÔNG BÁO (MODERN TOAST V3.5)
+-- HỆ THỐNG THÔNG BÁO (OBSIDIAN TOAST)
 -- ==========================================
 local NotifyGui = Instance.new("ScreenGui")
 NotifyGui.Name = "HubNotificationSystem"
 safeParentGui(NotifyGui, 1050)
 
 local NotifyStack = Instance.new("Frame", NotifyGui)
-NotifyStack.Size = UDim2.new(0, 272, 1, -24)
-NotifyStack.Position = UDim2.new(1, -286, 0, 12)
+NotifyStack.Size = UDim2.new(0, 276, 1, -24)
+NotifyStack.Position = UDim2.new(1, -290, 0, 12)
 NotifyStack.BackgroundTransparency = 1
 do
 	local NotifyLayout = Instance.new("UIListLayout", NotifyStack)
@@ -794,76 +422,79 @@ do
 end
 
 local function createNotification(text, kind)
-	playSound(kind == "error" and "Error" or "Notify", 0.26, kind == "error" and 0.95 or 1.1)
+	playSound(kind == "error" and "Error" or "Notify", 0.28, kind == "error" and 0.95 or 1.1)
 	local accent = Theme.Accent
-	local icon = "✓"
+	local title = "MinhDuc Hub"
+	local glyph = "✓"
 	if kind == "error" then
 		accent = Theme.Danger
-		icon = "!"
+		title = "Thông báo lỗi"
+		glyph = "!"
 	elseif kind == "info" then
 		accent = Theme.Accent2
-		icon = "i"
+		title = "Cập nhật"
+		glyph = "i"
 	end
 
-	local duration = 3.2
 	local holder = Instance.new("Frame", NotifyStack)
-	holder.Size = UDim2.new(1, 0, 0, 52)
+	holder.Size = UDim2.new(1, 0, 0, 56)
 	holder.BackgroundTransparency = 1
 
 	local card = Instance.new("Frame", holder)
 	card.Size = UDim2.new(1, 0, 1, 0)
 	card.Position = UDim2.new(1, 36, 0, 0)
-	card.BackgroundColor3 = Theme.Bg
-	card.BackgroundTransparency = 0.06
+	card.BackgroundColor3 = Theme.BgElevated
+	card.BackgroundTransparency = 0.04
 	card.BorderSizePixel = 0
 	card.ClipsDescendants = true
-	addCorner(card, 11)
-	addStroke(card, 1.2, kind ~= "error", accent, 0.28)
+	addCorner(card, 12)
+	addStroke(card, 1.1, kind ~= "error", accent, 0.35, kind ~= "error")
 
-	local iconBox = Instance.new("Frame", card)
-	iconBox.Size = UDim2.new(0, 24, 0, 24)
-	iconBox.Position = UDim2.new(0, 10, 0.5, -13)
-	iconBox.BackgroundColor3 = accent
-	iconBox.BackgroundTransparency = 0.82
-	iconBox.BorderSizePixel = 0
-	addCorner(iconBox, 12)
+	local badge = Instance.new("TextLabel", card)
+	badge.Size = UDim2.new(0, 26, 0, 26)
+	badge.Position = UDim2.new(0, 11, 0.5, -13)
+	badge.BackgroundColor3 = accent
+	badge.BackgroundTransparency = 0.82
+	badge.Font = Enum.Font.GothamBlack
+	badge.TextSize = 12
+	badge.TextColor3 = accent
+	badge.Text = glyph
+	addCorner(badge, 8)
 
-	local iconLabel = Instance.new("TextLabel", iconBox)
-	iconLabel.Size = UDim2.new(1, 0, 1, 0)
-	iconLabel.BackgroundTransparency = 1
-	iconLabel.Font = Enum.Font.GothamBlack
-	iconLabel.TextSize = 12
-	iconLabel.TextColor3 = accent
-	iconLabel.Text = icon
+	local tLbl = Instance.new("TextLabel", card)
+	tLbl.Size = UDim2.new(1, -54, 0, 15)
+	tLbl.Position = UDim2.new(0, 46, 0, 10)
+	tLbl.BackgroundTransparency = 1
+	tLbl.Font = Enum.Font.GothamBold
+	tLbl.TextSize = 10
+	tLbl.TextColor3 = accent
+	tLbl.TextXAlignment = Enum.TextXAlignment.Left
+	tLbl.Text = title
 
 	local notifyText = Instance.new("TextLabel", card)
-	notifyText.Size = UDim2.new(1, -50, 1, -8)
-	notifyText.Position = UDim2.new(0, 42, 0, 2)
+	notifyText.Size = UDim2.new(1, -54, 0, 24)
+	notifyText.Position = UDim2.new(0, 46, 0, 24)
 	notifyText.BackgroundTransparency = 1
 	notifyText.Font = Enum.Font.GothamMedium
 	notifyText.TextSize = 11
 	notifyText.TextColor3 = Theme.Text
 	notifyText.TextXAlignment = Enum.TextXAlignment.Left
+	notifyText.TextYAlignment = Enum.TextYAlignment.Top
+	notifyText.TextTruncate = Enum.TextTruncate.AtEnd
 	notifyText.TextWrapped = true
 	notifyText.Text = text
 
-	local progBg = Instance.new("Frame", card)
-	progBg.Size = UDim2.new(1, 0, 0, 2)
-	progBg.Position = UDim2.new(0, 0, 1, -2)
-	progBg.BackgroundColor3 = Theme.Input
-	progBg.BorderSizePixel = 0
+	local progress = Instance.new("Frame", card)
+	progress.Size = UDim2.new(1, 0, 0, 2)
+	progress.Position = UDim2.new(0, 0, 1, -2)
+	progress.BackgroundColor3 = accent
+	progress.BorderSizePixel = 0
 
-	local progFill = Instance.new("Frame", progBg)
-	progFill.Size = UDim2.new(1, 0, 1, 0)
-	progFill.BackgroundColor3 = accent
-	progFill.BorderSizePixel = 0
-
-	TweenService:Create(card, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position = UDim2.new(0, 0, 0, 0)}):Play()
-	TweenService:Create(progFill, TweenInfo.new(duration, Enum.EasingStyle.Linear), {Size = UDim2.new(0, 0, 1, 0)}):Play()
-
-	task.delay(duration, function()
+	TweenService:Create(card, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {Position = UDim2.new(0, 0, 0, 0)}):Play()
+	TweenService:Create(progress, TweenInfo.new(3.2, Enum.EasingStyle.Linear), {Size = UDim2.new(0, 0, 0, 2)}):Play()
+	task.delay(3.2, function()
 		if not card or not card.Parent then return end
-		local t = TweenService:Create(card, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Position = UDim2.new(1, 36, 0, 0)})
+		local t = TweenService:Create(card, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Position = UDim2.new(1, 36, 0, 0)})
 		t:Play()
 		t.Completed:Connect(function()
 			if holder then holder:Destroy() end
@@ -872,7 +503,7 @@ local function createNotification(text, kind)
 end
 
 -- ==========================================
--- PANEL ĐĂNG NHẬP & CHỌN THIẾT BỊ
+-- PANEL ĐĂNG NHẬP & CHỌN THIẾT BỊ (OBSIDIAN GLASS)
 -- ==========================================
 local PassGui = Instance.new("ScreenGui")
 PassGui.Name = "AdminLoginGUI"
@@ -880,32 +511,47 @@ PassGui.Enabled = false
 safeParentGui(PassGui, 1020)
 
 local PassFrame = Instance.new("Frame", PassGui)
-PassFrame.Size = UDim2.new(0, 316, 0, 262)
-PassFrame.Position = UDim2.new(0.5, -158, 0.5, -131)
+PassFrame.Size = UDim2.new(0, 316, 0, 252)
+PassFrame.Position = UDim2.new(0.5, -158, 0.5, -126)
 PassFrame.BackgroundColor3 = Theme.Bg
 PassFrame.BorderSizePixel = 0
 PassFrame.ClipsDescendants = true
 addCorner(PassFrame, 16)
-local PassStroke = addStroke(PassFrame, 1.5, false, Theme.Accent, 0.18)
-addGlassBevel(PassFrame, 16)
-addTopAccentLine(PassFrame)
+local PassStroke = addStroke(PassFrame, 1.5, false, Theme.Accent, 0.25)
 
 local PassInput, SubmitBtn, DeviceFrame, PcBtn, MobileBtn
 do
+	local TopAccentLine = Instance.new("Frame", PassFrame)
+	TopAccentLine.Size = UDim2.new(1, 0, 0, 3)
+	TopAccentLine.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	TopAccentLine.BorderSizePixel = 0
+	addGradient(TopAccentLine, Theme.Accent, Theme.Accent2, 0)
+
 	local AvatarRing = Instance.new("Frame", PassFrame)
 	AvatarRing.Size = UDim2.new(0, 68, 0, 68)
-	AvatarRing.Position = UDim2.new(0.5, -34, 0, 16)
+	AvatarRing.Position = UDim2.new(0.5, -34, 0, 18)
 	AvatarRing.BackgroundColor3 = Theme.Card
 	AvatarRing.BorderSizePixel = 0
 	addCorner(AvatarRing, 34)
-	addStroke(AvatarRing, 2, true, Theme.Accent, 0.08)
+	addStroke(AvatarRing, 1.8, true, Theme.Accent, 0.15)
+
+	local FallbackTxt = Instance.new("TextLabel", AvatarRing)
+	FallbackTxt.Size = UDim2.new(1, 0, 1, 0)
+	FallbackTxt.BackgroundTransparency = 1
+	FallbackTxt.Font = Enum.Font.GothamBlack
+	FallbackTxt.TextSize = 20
+	FallbackTxt.TextColor3 = Theme.Accent
+	FallbackTxt.Text = "MD"
+	FallbackTxt.ZIndex = 4
 
 	local PassFaceIcon = Instance.new("ImageLabel", AvatarRing)
 	PassFaceIcon.Name = "FaceIcon"
 	PassFaceIcon.Size = UDim2.new(1, -6, 1, -6)
 	PassFaceIcon.Position = UDim2.new(0, 3, 0, 3)
-	PassFaceIcon.BackgroundColor3 = Theme.Input
+	PassFaceIcon.BackgroundTransparency = 1
 	PassFaceIcon.BorderSizePixel = 0
+	PassFaceIcon.ImageTransparency = 0
+	PassFaceIcon.ZIndex = 5
 	PassFaceIcon.ScaleType = Enum.ScaleType.Crop
 	addCorner(PassFaceIcon, 31)
 
@@ -922,260 +568,217 @@ do
 			local startWait = tick()
 			while tick() - startWait < 1.2 do
 				if not PassFaceIcon or not PassFaceIcon.Parent then return end
-				if PassFaceIcon.IsLoaded then return end
+				if PassFaceIcon.IsLoaded then
+					FallbackTxt.Visible = false
+					return
+				end
 				task.wait(0.1)
 			end
 		end
 	end)
 
 	local PassTitle = Instance.new("TextLabel", PassFrame)
-	PassTitle.Size = UDim2.new(1, -24, 0, 22)
-	PassTitle.Position = UDim2.new(0, 12, 0, 90)
+	PassTitle.Size = UDim2.new(1, -24, 0, 24)
+	PassTitle.Position = UDim2.new(0, 12, 0, 94)
 	PassTitle.BackgroundTransparency = 1
 	PassTitle.Font = Enum.Font.GothamBlack
 	PassTitle.TextColor3 = Theme.Text
 	PassTitle.TextSize = 15
-	PassTitle.Text = "MINHDUC HUB V3.6"
+	PassTitle.Text = "MinhDuc Hub V3.4"
 
 	local PassSub = Instance.new("TextLabel", PassFrame)
 	PassSub.Size = UDim2.new(1, -24, 0, 16)
-	PassSub.Position = UDim2.new(0, 12, 0, 113)
+	PassSub.Position = UDim2.new(0, 12, 0, 118)
 	PassSub.BackgroundTransparency = 1
 	PassSub.Font = Enum.Font.GothamMedium
-	PassSub.TextColor3 = Theme.Muted
-	PassSub.TextSize = 10
-	PassSub.Text = LoadedFromSave and ("Đã nhớ " .. countActiveFeatures() .. " công tắc • Nhập mật khẩu") or "Aurora Glass Edition • by mi28egj"
+	PassSub.TextColor3 = Theme.SubText
+	PassSub.TextSize = 11
+	PassSub.Text = "Nhập mật khẩu để mở khóa • by mi28egj"
 
 	local PassInputHolder = Instance.new("Frame", PassFrame)
-	PassInputHolder.Size = UDim2.new(0.86, 0, 0, 38)
-	PassInputHolder.Position = UDim2.new(0.07, 0, 0, 138)
+	PassInputHolder.Size = UDim2.new(1, -40, 0, 38)
+	PassInputHolder.Position = UDim2.new(0, 20, 0, 146)
 	PassInputHolder.BackgroundColor3 = Theme.Input
 	PassInputHolder.BorderSizePixel = 0
-	PassInputHolder.ZIndex = 4
 	addCorner(PassInputHolder, 10)
-	local PassInputStroke = addStroke(PassInputHolder, 1.1, false, Theme.Divider, 0.25)
+	local InputStroke = addStroke(PassInputHolder, 1, false, Theme.BorderSubtle, 0.2)
 
 	PassInput = Instance.new("TextBox", PassInputHolder)
-	PassInput.Size = UDim2.new(1, -56, 1, 0)
+	PassInput.Size = UDim2.new(1, -46, 1, 0)
 	PassInput.Position = UDim2.new(0, 12, 0, 0)
 	PassInput.BackgroundTransparency = 1
 	PassInput.TextColor3 = Theme.Text
 	PassInput.PlaceholderColor3 = Theme.Muted
 	PassInput.Font = Enum.Font.GothamMedium
 	PassInput.TextSize = 12
-	PassInput.PlaceholderText = "Nhập mật khẩu có MINHDUCHUB..."
+	PassInput.PlaceholderText = "Nhập mật khẩu..."
 	PassInput.Text = ""
 	PassInput.ClearTextOnFocus = false
-	PassInput.ZIndex = 5
+
+	PassInput.Focused:Connect(function()
+		InputStroke.Color = Theme.Accent
+		InputStroke.Transparency = 0.1
+	end)
+	PassInput.FocusLost:Connect(function()
+		InputStroke.Color = Theme.BorderSubtle
+		InputStroke.Transparency = 0.2
+	end)
 
 	local EyeBtn = Instance.new("TextButton", PassInputHolder)
-	EyeBtn.Size = UDim2.new(0, 38, 0, 26)
-	EyeBtn.Position = UDim2.new(1, -43, 0.5, -13)
-	EyeBtn.BackgroundColor3 = Theme.Card
+	EyeBtn.Size = UDim2.new(0, 30, 0, 30)
+	EyeBtn.Position = UDim2.new(1, -34, 0.5, -15)
+	EyeBtn.BackgroundTransparency = 1
 	EyeBtn.Font = Enum.Font.GothamBold
-	EyeBtn.TextSize = 9.5
+	EyeBtn.TextSize = 13
 	EyeBtn.TextColor3 = Theme.Muted
-	EyeBtn.Text = "Ẩn"
-	EyeBtn.ZIndex = 5
-	addCorner(EyeBtn, 6)
-
-	local PassHint = Instance.new("TextLabel", PassFrame)
-	PassHint.Size = UDim2.new(0.86, 0, 0, 16)
-	PassHint.Position = UDim2.new(0.07, 0, 0, 180)
-	PassHint.BackgroundTransparency = 1
-	PassHint.Font = Enum.Font.GothamMedium
-	PassHint.TextSize = 9.5
-	PassHint.TextXAlignment = Enum.TextXAlignment.Left
-	PassHint.TextColor3 = Theme.Muted
-	PassHint.Text = "Có dấu cách hoặc chữ thường đều được"
-	PassHint.ZIndex = 4
-
-	-- Chế độ ẩn/hiện dùng ký tự ASCII '*' để tránh lỗi cắt byte UTF-8 trên mobile/executor
+	EyeBtn.Text = "👁"
 	local hiddenMask = false
 	local realPassText = ""
-	local updatingMask = false
-
-	local function refreshPassHint(val)
-		if isPasswordValid(val) then
-			PassHint.Text = "✓ Hợp lệ: đã nhận diện MINHDUCHUB"
-			PassHint.TextColor3 = Theme.Accent
-			PassInputStroke.Color = Theme.Accent
-			PassInputStroke.Transparency = 0.2
-		elseif #val > 0 then
-			PassHint.Text = "Chưa thấy từ khóa MINHDUCHUB"
-			PassHint.TextColor3 = Theme.Warning
-			PassInputStroke.Color = Theme.Divider
-			PassInputStroke.Transparency = 0.25
-		else
-			PassHint.Text = "Có dấu cách hoặc chữ thường đều được"
-			PassHint.TextColor3 = Theme.Muted
-			PassInputStroke.Color = Theme.Divider
-			PassInputStroke.Transparency = 0.25
-		end
-	end
-
 	PassInput:GetPropertyChangedSignal("Text"):Connect(function()
-		if updatingMask then return end
 		if hiddenMask then
 			local cur = PassInput.Text
 			if #cur > #realPassText then
-				realPassText = realPassText .. string.sub(cur, #realPassText + 1)
+				realPassText = realPassText .. cur:sub(#realPassText + 1)
 			elseif #cur < #realPassText then
-				realPassText = string.sub(realPassText, 1, #cur)
+				realPassText = realPassText:sub(1, #cur)
 			end
-			local masked = string.rep("*", #realPassText)
-			if PassInput.Text ~= masked then
-				updatingMask = true
-				PassInput.Text = masked
-				updatingMask = false
+			if PassInput.Text ~= string.rep("•", #realPassText) then
+				PassInput.Text = string.rep("•", #realPassText)
 			end
 		else
 			realPassText = PassInput.Text
 		end
 		PassFrame:SetAttribute("RealPass", realPassText)
-		refreshPassHint(realPassText)
 	end)
 	EyeBtn.Activated:Connect(function()
 		playSound("Click", 0.2, 1.15)
 		hiddenMask = not hiddenMask
-		updatingMask = true
 		if hiddenMask then
-			EyeBtn.Text = "Hiện"
-			PassInput.Text = string.rep("*", #realPassText)
+			EyeBtn.Text = "🙈"
+			PassInput.Text = string.rep("•", #realPassText)
 		else
-			EyeBtn.Text = "Ẩn"
+			EyeBtn.Text = "👁"
 			PassInput.Text = realPassText
 		end
-		updatingMask = false
 	end)
 	PassFrame:SetAttribute("RealPass", "")
 
 	SubmitBtn = Instance.new("TextButton", PassFrame)
-	SubmitBtn.Size = UDim2.new(0.86, 0, 0, 40)
-	SubmitBtn.Position = UDim2.new(0.07, 0, 0, 204)
+	SubmitBtn.Size = UDim2.new(1, -40, 0, 38)
+	SubmitBtn.Position = UDim2.new(0, 20, 0, 196)
 	SubmitBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	SubmitBtn.TextColor3 = Color3.fromRGB(10, 14, 22)
+	SubmitBtn.TextColor3 = Color3.fromRGB(8, 12, 18)
 	SubmitBtn.Font = Enum.Font.GothamBlack
 	SubmitBtn.TextSize = 12
-	SubmitBtn.Text = "XÁC NHẬN ĐĂNG NHẬP"
-	SubmitBtn.ZIndex = 5
+	SubmitBtn.Text = "MỞ KHÓA DASHBOARD"
 	addCorner(SubmitBtn, 10)
-	addGradient(SubmitBtn, Theme.Accent, Theme.Accent2, 0, true)
+	addGradient(SubmitBtn, Theme.Accent, Theme.Accent2, 0)
 	addButtonFX(SubmitBtn, nil, nil, "Click")
 
 	DeviceFrame = Instance.new("Frame", PassGui)
-	DeviceFrame.Size = UDim2.new(0, 326, 0, 166)
-	DeviceFrame.Position = UDim2.new(0.5, -163, 0.5, -83)
+	DeviceFrame.Size = UDim2.new(0, 336, 0, 168)
+	DeviceFrame.Position = UDim2.new(0.5, -168, 0.5, -84)
 	DeviceFrame.BackgroundColor3 = Theme.Bg
 	DeviceFrame.BorderSizePixel = 0
 	DeviceFrame.Visible = false
 	DeviceFrame.ClipsDescendants = true
 	addCorner(DeviceFrame, 16)
-	addStroke(DeviceFrame, 1.5, true, nil, 0.18)
-	addGlassBevel(DeviceFrame, 16)
-	addTopAccentLine(DeviceFrame)
+	addStroke(DeviceFrame, 1.5, true, Theme.Accent, 0.2)
+
+	local DevTopLine = Instance.new("Frame", DeviceFrame)
+	DevTopLine.Size = UDim2.new(1, 0, 0, 3)
+	DevTopLine.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	DevTopLine.BorderSizePixel = 0
+	addGradient(DevTopLine, Theme.Accent, Theme.Accent2, 0)
 
 	local DeviceTitle = Instance.new("TextLabel", DeviceFrame)
-	DeviceTitle.Size = UDim2.new(1, 0, 0, 28)
-	DeviceTitle.Position = UDim2.new(0, 0, 0, 14)
+	DeviceTitle.Size = UDim2.new(1, -24, 0, 26)
+	DeviceTitle.Position = UDim2.new(0, 12, 0, 16)
 	DeviceTitle.BackgroundTransparency = 1
 	DeviceTitle.Font = Enum.Font.GothamBlack
 	DeviceTitle.TextColor3 = Theme.Text
-	DeviceTitle.TextSize = 14
-	DeviceTitle.Text = "CHỌN GIAO DIỆN THIẾT BỊ"
+	DeviceTitle.TextSize = 15
+	DeviceTitle.Text = "Chọn giao diện thiết bị"
 
 	local DeviceSub = Instance.new("TextLabel", DeviceFrame)
-	DeviceSub.Size = UDim2.new(1, -20, 0, 16)
-	DeviceSub.Position = UDim2.new(0, 10, 0, 39)
+	DeviceSub.Size = UDim2.new(1, -24, 0, 16)
+	DeviceSub.Position = UDim2.new(0, 12, 0, 40)
 	DeviceSub.BackgroundTransparency = 1
 	DeviceSub.Font = Enum.Font.Gotham
-	DeviceSub.TextColor3 = Theme.Muted
-	DeviceSub.TextSize = 10
-	DeviceSub.Text = "Kéo góc dưới để thay đổi kích thước bất kỳ lúc nào"
+	DeviceSub.TextColor3 = Theme.SubText
+	DeviceSub.TextSize = 11
+	DeviceSub.Text = LoadedFromSave and ("Phát hiện " .. countActiveToggles() .. " công tắc đã lưu sẵn sàng khôi phục") or "Bạn có thể kéo giãn cửa sổ sau khi mở"
 
 	PcBtn = Instance.new("TextButton", DeviceFrame)
-	PcBtn.Size = UDim2.new(0.43, 0, 0, 72)
-	PcBtn.Position = UDim2.new(0.05, 0, 0, 72)
+	PcBtn.Size = UDim2.new(0.5, -26, 0, 74)
+	PcBtn.Position = UDim2.new(0, 18, 0, 74)
 	PcBtn.BackgroundColor3 = Theme.Card
 	PcBtn.TextColor3 = Theme.Text
 	PcBtn.Font = Enum.Font.GothamBold
 	PcBtn.TextSize = 12
-	PcBtn.Text = "💻 MÁY TÍNH
-(520 x 344)"
-	PcBtn.ZIndex = 4
-	addCorner(PcBtn, 11)
+	PcBtn.Text = "💻 Máy tính\n540 × 350"
+	addCorner(PcBtn, 12)
 	addStroke(PcBtn, 1.1, false, Theme.Accent2, 0.35)
 	addButtonFX(PcBtn, Theme.CardHover, Theme.Card, "Success")
 
 	MobileBtn = Instance.new("TextButton", DeviceFrame)
-	MobileBtn.Size = UDim2.new(0.43, 0, 0, 72)
-	MobileBtn.Position = UDim2.new(0.52, 0, 0, 72)
+	MobileBtn.Size = UDim2.new(0.5, -26, 0, 74)
+	MobileBtn.Position = UDim2.new(0.5, 8, 0, 74)
 	MobileBtn.BackgroundColor3 = Theme.Card
 	MobileBtn.TextColor3 = Theme.Accent
 	MobileBtn.Font = Enum.Font.GothamBold
 	MobileBtn.TextSize = 12
-	MobileBtn.Text = "📱 DI ĐỘNG
-(360 x 256)"
-	MobileBtn.ZIndex = 4
-	addCorner(MobileBtn, 11)
+	MobileBtn.Text = "📱 Di động\n360 × 260"
+	addCorner(MobileBtn, 12)
 	addStroke(MobileBtn, 1.1, false, Theme.Accent, 0.35)
 	addButtonFX(MobileBtn, Theme.CardHover, Theme.Card, "Success")
-	registerAccent(MobileBtn, "TextColor3")
 end
 
 -- ==========================================
--- LOADING SCREEN
+-- LOADING SCREEN (OBSIDIAN GLASS)
 -- ==========================================
 do
 	local LoadingGui = Instance.new("ScreenGui")
 	LoadingGui.Name = "MinhDucHubLoading"
 	safeParentGui(LoadingGui, 1040)
-	Runtime.loadingGui = LoadingGui
 
 	local LoadingFrame = Instance.new("Frame", LoadingGui)
-	LoadingFrame.Size = UDim2.new(0, 332, 0, 156)
-	LoadingFrame.Position = UDim2.new(0.5, -166, 0.5, -78)
+	LoadingFrame.Size = UDim2.new(0, 326, 0, 152)
+	LoadingFrame.Position = UDim2.new(0.5, -163, 0.5, -76)
 	LoadingFrame.BackgroundColor3 = Theme.Bg
 	LoadingFrame.BorderSizePixel = 0
 	LoadingFrame.ClipsDescendants = true
 	addCorner(LoadingFrame, 16)
-	addStroke(LoadingFrame, 1.5, true, nil, 0.18)
-	addGlassBevel(LoadingFrame, 16)
-	addTopAccentLine(LoadingFrame)
-	popInFrame(LoadingFrame, 0.92)
+	addStroke(LoadingFrame, 1.5, true, Theme.Accent, 0.2)
+
+	local TopBar = Instance.new("Frame", LoadingFrame)
+	TopBar.Size = UDim2.new(1, 0, 0, 3)
+	TopBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	TopBar.BorderSizePixel = 0
+	addGradient(TopBar, Theme.Accent, Theme.Accent2, 0)
 
 	local LoadingTitle = Instance.new("TextLabel", LoadingFrame)
-	LoadingTitle.Size = UDim2.new(1, 0, 0, 32)
-	LoadingTitle.Position = UDim2.new(0, 0, 0, 22)
+	LoadingTitle.Size = UDim2.new(1, -24, 0, 32)
+	LoadingTitle.Position = UDim2.new(0, 12, 0, 22)
 	LoadingTitle.BackgroundTransparency = 1
 	LoadingTitle.Font = Enum.Font.GothamBlack
 	LoadingTitle.TextColor3 = Theme.Text
 	LoadingTitle.TextSize = 19
-	LoadingTitle.Text = "MINHDUC HUB V3.6"
-	addGradient(LoadingTitle, Theme.Accent, Theme.Accent2, 0, true)
-
-	local LoadingEdition = Instance.new("TextLabel", LoadingFrame)
-	LoadingEdition.Size = UDim2.new(1, 0, 0, 14)
-	LoadingEdition.Position = UDim2.new(0, 0, 0, 53)
-	LoadingEdition.BackgroundTransparency = 1
-	LoadingEdition.Font = Enum.Font.GothamBold
-	LoadingEdition.TextColor3 = Theme.Accent
-	LoadingEdition.TextSize = 9
-	LoadingEdition.Text = "DELTA SMOOTH • SINGLE INSTANCE • DEX PRO"
-	registerAccent(LoadingEdition, "TextColor3")
+	LoadingTitle.Text = "MINHDUC HUB V3.4"
+	addGradient(LoadingTitle, Theme.Accent, Theme.Accent2, 0)
 
 	local LoadingSub = Instance.new("TextLabel", LoadingFrame)
-	LoadingSub.Size = UDim2.new(1, -24, 0, 20)
-	LoadingSub.Position = UDim2.new(0, 12, 0, 79)
+	LoadingSub.Size = UDim2.new(1, -24, 0, 18)
+	LoadingSub.Position = UDim2.new(0, 12, 0, 58)
 	LoadingSub.BackgroundTransparency = 1
 	LoadingSub.Font = Enum.Font.GothamMedium
-	LoadingSub.TextColor3 = Theme.Muted
+	LoadingSub.TextColor3 = Theme.SubText
 	LoadingSub.TextSize = 11
-	LoadingSub.Text = (Runtime.cleanedCount > 0 or Runtime.hadPrevCleanup) and "Đã dọn bản cũ • Chỉ giữ 1 bản duy nhất..." or "Đang khởi tạo hệ thống..."
+	LoadingSub.Text = "Đang khởi tạo hệ thống..."
 
 	local BarBackground = Instance.new("Frame", LoadingFrame)
-	BarBackground.Size = UDim2.new(0.84, 0, 0, 8)
-	BarBackground.Position = UDim2.new(0.08, 0, 0, 110)
+	BarBackground.Size = UDim2.new(1, -44, 0, 8)
+	BarBackground.Position = UDim2.new(0, 22, 0, 96)
 	BarBackground.BackgroundColor3 = Theme.Input
 	BarBackground.BorderSizePixel = 0
 	addCorner(BarBackground, 4)
@@ -1185,40 +788,44 @@ do
 	BarFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 	BarFill.BorderSizePixel = 0
 	addCorner(BarFill, 4)
-	addGradient(BarFill, Theme.Accent, Theme.Accent2, 0, true)
+	addGradient(BarFill, Theme.Accent, Theme.Accent2, 0)
+
+	local PctLbl = Instance.new("TextLabel", LoadingFrame)
+	PctLbl.Size = UDim2.new(1, -44, 0, 16)
+	PctLbl.Position = UDim2.new(0, 22, 0, 112)
+	PctLbl.BackgroundTransparency = 1
+	PctLbl.Font = Enum.Font.GothamBold
+	PctLbl.TextSize = 10
+	PctLbl.TextColor3 = Theme.Muted
+	PctLbl.TextXAlignment = Enum.TextXAlignment.Right
+	PctLbl.Text = "0%"
 
 	task.spawn(function()
-		pcall(function()
-			local restoredCount = countActiveFeatures()
-			local steps = {
-				{pct = 32, msg = (Runtime.cleanedCount > 0 or Runtime.hadPrevCleanup) and "Đã xóa bản trùng • Giữ 1 bản..." or "Đang nạp Delta Smooth V3.6..."},
-				{pct = 64, msg = "Đang tối ưu vòng lặp chống lag..."},
-				{pct = 88, msg = LoadedFromSave and ("Khôi phục " .. restoredCount .. " công tắc đã lưu...") or "Đang tích hợp DEX Explorer Pro..."},
-				{pct = 100, msg = "Sẵn sàng! Đang mở đăng nhập..."},
-			}
-			for i = 4, 100, 4 do
-				if not Runtime.isCurrent() then break end
-				for _, s in ipairs(steps) do
-					if i <= s.pct then
-						LoadingSub.Text = s.msg .. " (" .. i .. "%)"
-						break
-					end
+		local steps = {
+			{pct = 28, msg = "Đang nạp giao diện Obsidian Glass..."},
+			{pct = 58, msg = "Đang kết nối âm thanh & trình phát nhạc..."},
+			{pct = 86, msg = LoadedFromSave and ("Đang nạp " .. countActiveToggles() .. " công tắc đã lưu...") or "Đang tích hợp DEX Explorer Pro..."},
+			{pct = 100, msg = "Sẵn sàng! Đang mở đăng nhập..."},
+		}
+		for i = 1, 100 do
+			for _, s in ipairs(steps) do
+				if i <= s.pct then
+					LoadingSub.Text = s.msg
+					break
 				end
-				BarFill.Size = UDim2.new(i / 100, 0, 1, 0)
-				task.wait(0.01)
 			end
-		end)
-		task.wait(0.05)
-		pcall(function() if LoadingGui and LoadingGui.Parent then LoadingGui:Destroy() end end)
-		if Runtime.isCurrent() and PassGui and PassGui.Parent then
-			PassGui.Enabled = true
-			popInFrame(PassFrame, 0.92)
+			PctLbl.Text = i .. "%"
+			BarFill.Size = UDim2.new(i / 100, 0, 1, 0)
+			task.wait(0.008)
 		end
+		task.wait(0.12)
+		if LoadingGui then LoadingGui:Destroy() end
+		if PassGui then PassGui.Enabled = true end
 	end)
 end
 
 -- ==========================================
--- MAIN GUI (GLASS EDITION V3.5)
+-- MAIN GUI (OBSIDIAN GLASS DASHBOARD)
 -- ==========================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "ModernDashboardHUB"
@@ -1227,87 +834,68 @@ safeParentGui(ScreenGui, 1000)
 
 local SelectionHighlight = Instance.new("Highlight")
 SelectionHighlight.Name = "DexSelectionHighlight"
-SelectionHighlight.FillColor = Color3.fromRGB(0, 180, 255)
-SelectionHighlight.FillTransparency = 0.5
-SelectionHighlight.OutlineColor = Color3.fromRGB(0, 255, 170)
+SelectionHighlight.FillColor = Theme.Accent2
+SelectionHighlight.FillTransparency = 0.52
+SelectionHighlight.OutlineColor = Theme.Accent
 SelectionHighlight.OutlineTransparency = 0
 SelectionHighlight.Enabled = false
 SelectionHighlight.Parent = ScreenGui
 
 local ToggleButton = Instance.new("ImageButton")
 ToggleButton.Name = "HUBToggle"
-ToggleButton.Size = UDim2.new(0, 48, 0, 48)
+ToggleButton.Size = UDim2.new(0, 50, 0, 50)
 ToggleButton.Position = UDim2.new(0, 16, 0, 16)
 ToggleButton.BackgroundColor3 = Theme.Bg
-ToggleButton.BackgroundTransparency = 0.04
+ToggleButton.BackgroundTransparency = 0.06
 ToggleButton.Image = "rbxassetid://5771949440"
 ToggleButton.ZIndex = 20
 ToggleButton.Parent = ScreenGui
-addCorner(ToggleButton, 24)
-addStroke(ToggleButton, 2, true)
-do
-	local ToggleDot = Instance.new("Frame", ToggleButton)
-	ToggleDot.Size = UDim2.new(0, 10, 0, 10)
-	ToggleDot.Position = UDim2.new(1, -10, 1, -10)
-	ToggleDot.BackgroundColor3 = Theme.Accent
-	ToggleDot.BorderSizePixel = 0
-	ToggleDot.Active = false
-	ToggleDot.ZIndex = 21
-	addCorner(ToggleDot, 5)
-	addStroke(ToggleDot, 1.5, false, Theme.Bg, 0)
-	registerAccent(ToggleDot, "BackgroundColor3")
-end
+addCorner(ToggleButton, 25)
+addStroke(ToggleButton, 1.8, true, Theme.Accent, 0.1)
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 520, 0, 344)
-MainFrame.Position = UDim2.new(0.5, -260, 0.5, -172)
+MainFrame.Size = UDim2.new(0, 540, 0, 350)
+MainFrame.Position = UDim2.new(0.5, -270, 0.5, -175)
 MainFrame.BackgroundColor3 = Theme.Bg
+MainFrame.BackgroundTransparency = 0.04
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
 MainFrame.Visible = false
 MainFrame.ClipsDescendants = true
 MainFrame.ZIndex = 5
 MainFrame.Parent = ScreenGui
-Runtime.screenGui = ScreenGui
-Runtime.mainFrame = MainFrame
-addCorner(MainFrame, 15)
-addStroke(MainFrame, 1.6, true, nil, 0.14)
-addGlassBevel(MainFrame, 15)
-addTopAccentLine(MainFrame)
+addCorner(MainFrame, 14)
+addStroke(MainFrame, 1.6, true, Theme.Accent, 0.12)
 
 do
 	local MainBackgroundImage = Instance.new("ImageLabel", MainFrame)
 	MainBackgroundImage.Name = "BackgroundImage"
 	MainBackgroundImage.Size = UDim2.new(1, 0, 1, 0)
 	MainBackgroundImage.Image = "rbxassetid://13314371732"
-	MainBackgroundImage.ImageTransparency = 0.9
+	MainBackgroundImage.ImageTransparency = 0.89
 	MainBackgroundImage.ScaleType = Enum.ScaleType.Crop
 	MainBackgroundImage.BackgroundTransparency = 1
-	MainBackgroundImage.Active = false
 	MainBackgroundImage.ZIndex = 1
 
-	-- Lớp gradient phủ tạo chiều sâu aurora glass
-	local BgOverlay = Instance.new("Frame", MainFrame)
-	BgOverlay.Size = UDim2.new(1, 0, 1, 0)
-	BgOverlay.BackgroundColor3 = Theme.Bg
-	BgOverlay.BackgroundTransparency = 0.32
-	BgOverlay.BorderSizePixel = 0
-	BgOverlay.Active = false
-	BgOverlay.ZIndex = 1
-	addGradient(BgOverlay, Color3.fromRGB(19, 25, 42), Color3.fromRGB(7, 9, 15), 130)
+	local TopGlowBar = Instance.new("Frame", MainFrame)
+	TopGlowBar.Size = UDim2.new(1, 0, 0, 2)
+	TopGlowBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	TopGlowBar.BorderSizePixel = 0
+	TopGlowBar.ZIndex = 10
+	addGradient(TopGlowBar, Theme.Accent, Theme.Accent2, 0)
 end
 
 local SideBar = Instance.new("Frame", MainFrame)
 SideBar.Name = "SideBar"
-SideBar.Size = UDim2.new(0, 134, 1, 0)
+SideBar.Size = UDim2.new(0, 142, 1, 0)
 SideBar.BackgroundColor3 = Theme.Sidebar
 SideBar.BackgroundTransparency = 0.08
 SideBar.BorderSizePixel = 0
 SideBar.ZIndex = 2
 addCorner(SideBar, 14)
 
-local FpsLabel, PlayersLabel, PingLabel, ActiveBadgeLabel, TabContainer
+local FpsLabel, PlayersLabel, PingLabel, ActiveStatLabel, SaveStatLabel, TabContainer
 do
 	local SmoothPatch = Instance.new("Frame", SideBar)
 	SmoothPatch.Size = UDim2.new(0, 16, 1, 0)
@@ -1318,91 +906,108 @@ do
 	SmoothPatch.ZIndex = 2
 
 	local SideDivider = Instance.new("Frame", SideBar)
-	SideDivider.Size = UDim2.new(0, 1, 1, -20)
-	SideDivider.Position = UDim2.new(1, -1, 0, 10)
-	SideDivider.BackgroundColor3 = Theme.Divider
+	SideDivider.Size = UDim2.new(0, 1, 1, -2)
+	SideDivider.Position = UDim2.new(1, -1, 0, 2)
+	SideDivider.BackgroundColor3 = Theme.BorderSubtle
 	SideDivider.BackgroundTransparency = 0.35
 	SideDivider.BorderSizePixel = 0
 	SideDivider.ZIndex = 3
 
-	local BrandDot = Instance.new("Frame", SideBar)
-	BrandDot.Size = UDim2.new(0, 8, 0, 8)
-	BrandDot.Position = UDim2.new(0, 10, 0, 14)
-	BrandDot.BackgroundColor3 = Theme.Accent
-	BrandDot.BorderSizePixel = 0
-	BrandDot.ZIndex = 4
-	addCorner(BrandDot, 4)
-	registerAccent(BrandDot, "BackgroundColor3")
+	local BrandWrap = Instance.new("Frame", SideBar)
+	BrandWrap.Size = UDim2.new(1, -20, 0, 38)
+	BrandWrap.Position = UDim2.new(0, 11, 0, 12)
+	BrandWrap.BackgroundTransparency = 1
+	BrandWrap.ZIndex = 3
 
-	local BrandLabel = Instance.new("TextLabel", SideBar)
-	BrandLabel.Size = UDim2.new(1, -26, 0, 20)
-	BrandLabel.Position = UDim2.new(0, 22, 0, 8)
+	local BrandBadge = Instance.new("TextLabel", BrandWrap)
+	BrandBadge.Size = UDim2.new(0, 28, 0, 28)
+	BrandBadge.Position = UDim2.new(0, 0, 0, 3)
+	BrandBadge.BackgroundColor3 = Theme.Accent
+	BrandBadge.BackgroundTransparency = 0.84
+	BrandBadge.Font = Enum.Font.GothamBlack
+	BrandBadge.TextSize = 11
+	BrandBadge.TextColor3 = Theme.Accent
+	BrandBadge.Text = "MD"
+	BrandBadge.ZIndex = 4
+	addCorner(BrandBadge, 8)
+	registerAccent(BrandBadge, "BackgroundColor3")
+	registerAccent(BrandBadge, "TextColor3")
+
+	local BrandLabel = Instance.new("TextLabel", BrandWrap)
+	BrandLabel.Size = UDim2.new(1, -34, 0, 18)
+	BrandLabel.Position = UDim2.new(0, 34, 0, 1)
 	BrandLabel.BackgroundTransparency = 1
 	BrandLabel.Font = Enum.Font.GothamBlack
 	BrandLabel.TextColor3 = Theme.Text
-	BrandLabel.TextSize = 13
+	BrandLabel.TextSize = 12
 	BrandLabel.TextXAlignment = Enum.TextXAlignment.Left
-	BrandLabel.Text = "MINHDUC HUB"
-	BrandLabel.ZIndex = 3
+	BrandLabel.Text = "MINHDUC"
+	BrandLabel.ZIndex = 4
 
-	local SubBrand = Instance.new("TextLabel", SideBar)
-	SubBrand.Size = UDim2.new(1, -16, 0, 13)
-	SubBrand.Position = UDim2.new(0, 10, 0, 27)
+	local SubBrand = Instance.new("TextLabel", BrandWrap)
+	SubBrand.Size = UDim2.new(1, -34, 0, 13)
+	SubBrand.Position = UDim2.new(0, 34, 0, 17)
 	SubBrand.BackgroundTransparency = 1
 	SubBrand.Font = Enum.Font.GothamMedium
-	SubBrand.TextColor3 = Theme.Accent
+	SubBrand.TextColor3 = Theme.Muted
 	SubBrand.TextSize = 9
 	SubBrand.TextXAlignment = Enum.TextXAlignment.Left
-	SubBrand.Text = "v3.6 • Delta Smooth"
-	SubBrand.ZIndex = 3
-	registerAccent(SubBrand, "TextColor3")
+	SubBrand.Text = "V3.4 • Obsidian"
+	SubBrand.ZIndex = 4
 
 	local InfoStatsFrame = Instance.new("Frame", SideBar)
-	InfoStatsFrame.Size = UDim2.new(1, -14, 0, 56)
-	InfoStatsFrame.Position = UDim2.new(0, 7, 0, 44)
+	InfoStatsFrame.Size = UDim2.new(1, -18, 0, 82)
+	InfoStatsFrame.Position = UDim2.new(0, 9, 0, 56)
 	InfoStatsFrame.BackgroundColor3 = Theme.Card
-	InfoStatsFrame.BackgroundTransparency = 0.14
+	InfoStatsFrame.BackgroundTransparency = 0.22
 	InfoStatsFrame.ZIndex = 3
-	addCorner(InfoStatsFrame, 9)
-	addStroke(InfoStatsFrame, 1, false, Theme.Divider, 0.35)
+	addCorner(InfoStatsFrame, 10)
+	addStroke(InfoStatsFrame, 1, false, Theme.BorderSubtle, 0.35)
 
-	FpsLabel = Instance.new("TextLabel", InfoStatsFrame)
-	FpsLabel.Size = UDim2.new(1, -12, 0, 16)
-	FpsLabel.Position = UDim2.new(0, 8, 0, 4)
-	FpsLabel.BackgroundTransparency = 1
-	FpsLabel.Font = Enum.Font.GothamBold
-	FpsLabel.TextSize = 10
-	FpsLabel.TextColor3 = Theme.Accent
-	FpsLabel.TextXAlignment = Enum.TextXAlignment.Left
-	FpsLabel.Text = "FPS: 60"
-	FpsLabel.ZIndex = 4
+	local function makeStatRow(yPos, initTxt, col)
+		local l = Instance.new("TextLabel", InfoStatsFrame)
+		l.Size = UDim2.new(1, -16, 0, 15)
+		l.Position = UDim2.new(0, 9, 0, yPos)
+		l.BackgroundTransparency = 1
+		l.Font = Enum.Font.GothamBold
+		l.TextSize = 9.5
+		l.TextColor3 = col
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.Text = initTxt
+		l.ZIndex = 4
+		return l
+	end
+
+	FpsLabel = makeStatRow(6, "FPS: --", Theme.Accent)
 	registerAccent(FpsLabel, "TextColor3")
+	PlayersLabel = makeStatRow(21, "Online: 1/1", Theme.Text)
+	PingLabel = makeStatRow(36, "Ping: -- ms", Theme.Accent2)
 
-	PlayersLabel = Instance.new("TextLabel", InfoStatsFrame)
-	PlayersLabel.Size = UDim2.new(1, -12, 0, 16)
-	PlayersLabel.Position = UDim2.new(0, 8, 0, 20)
-	PlayersLabel.BackgroundTransparency = 1
-	PlayersLabel.Font = Enum.Font.GothamBold
-	PlayersLabel.TextSize = 10
-	PlayersLabel.TextColor3 = Theme.Warning
-	PlayersLabel.TextXAlignment = Enum.TextXAlignment.Left
-	PlayersLabel.Text = "Online: 1/1"
-	PlayersLabel.ZIndex = 4
+	local StatDivider = Instance.new("Frame", InfoStatsFrame)
+	StatDivider.Size = UDim2.new(1, -16, 0, 1)
+	StatDivider.Position = UDim2.new(0, 8, 0, 55)
+	StatDivider.BackgroundColor3 = Theme.BorderSubtle
+	StatDivider.BackgroundTransparency = 0.4
+	StatDivider.BorderSizePixel = 0
+	StatDivider.ZIndex = 4
 
-	PingLabel = Instance.new("TextLabel", InfoStatsFrame)
-	PingLabel.Size = UDim2.new(1, -12, 0, 16)
-	PingLabel.Position = UDim2.new(0, 8, 0, 36)
-	PingLabel.BackgroundTransparency = 1
-	PingLabel.Font = Enum.Font.GothamBold
-	PingLabel.TextSize = 10
-	PingLabel.TextColor3 = Theme.Accent2
-	PingLabel.TextXAlignment = Enum.TextXAlignment.Left
-	PingLabel.Text = "Ping: -- ms"
-	PingLabel.ZIndex = 4
+	ActiveStatLabel = makeStatRow(60, "Bật: 0/" .. #TOGGLE_KEYS, Theme.SubText)
+	ActiveStatLabel.TextSize = 9
+
+	SaveStatLabel = Instance.new("TextLabel", InfoStatsFrame)
+	SaveStatLabel.Size = UDim2.new(0, 52, 0, 15)
+	SaveStatLabel.Position = UDim2.new(1, -59, 0, 60)
+	SaveStatLabel.BackgroundTransparency = 1
+	SaveStatLabel.Font = Enum.Font.GothamBold
+	SaveStatLabel.TextSize = 8.5
+	SaveStatLabel.TextColor3 = SaveData.SaveEnabled and Theme.Success or Theme.Muted
+	SaveStatLabel.TextXAlignment = Enum.TextXAlignment.Right
+	SaveStatLabel.Text = SaveData.SaveEnabled and "LƯU: ON" or "LƯU: OFF"
+	SaveStatLabel.ZIndex = 4
 
 	TabContainer = Instance.new("ScrollingFrame", SideBar)
-	TabContainer.Size = UDim2.new(1, -12, 1, -158)
-	TabContainer.Position = UDim2.new(0, 6, 0, 108)
+	TabContainer.Size = UDim2.new(1, -16, 1, -160)
+	TabContainer.Position = UDim2.new(0, 8, 0, 148)
 	TabContainer.BackgroundTransparency = 1
 	TabContainer.BorderSizePixel = 0
 	TabContainer.ScrollBarThickness = 2
@@ -1413,122 +1018,79 @@ do
 	local TabListLayout = Instance.new("UIListLayout", TabContainer)
 	TabListLayout.Padding = UDim.new(0, 4)
 
-	-- Thẻ hồ sơ người chơi ở cuối sidebar
-	local ProfileCard = Instance.new("Frame", SideBar)
-	ProfileCard.Size = UDim2.new(1, -14, 0, 38)
-	ProfileCard.Position = UDim2.new(0, 7, 1, -45)
-	ProfileCard.BackgroundColor3 = Theme.Card
-	ProfileCard.BackgroundTransparency = 0.14
-	ProfileCard.ZIndex = 3
-	addCorner(ProfileCard, 9)
-	addStroke(ProfileCard, 1, false, Theme.Divider, 0.35)
-
-	local AvatarImg = Instance.new("ImageLabel", ProfileCard)
-	AvatarImg.Size = UDim2.new(0, 26, 0, 26)
-	AvatarImg.Position = UDim2.new(0, 6, 0.5, -13)
-	AvatarImg.BackgroundColor3 = Theme.Input
-	AvatarImg.BorderSizePixel = 0
-	AvatarImg.Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(LocalPlayer.UserId) .. "&w=100&h=100"
-	AvatarImg.ZIndex = 4
-	addCorner(AvatarImg, 13)
-	addStroke(AvatarImg, 1, true, Theme.Accent, 0.25)
-
-	local ProfileName = Instance.new("TextLabel", ProfileCard)
-	ProfileName.Size = UDim2.new(1, -42, 0, 14)
-	ProfileName.Position = UDim2.new(0, 37, 0, 6)
-	ProfileName.BackgroundTransparency = 1
-	ProfileName.Font = Enum.Font.GothamBold
-	ProfileName.TextSize = 10
-	ProfileName.TextColor3 = Theme.Text
-	ProfileName.TextXAlignment = Enum.TextXAlignment.Left
-	ProfileName.TextTruncate = Enum.TextTruncate.AtEnd
-	ProfileName.Text = LocalPlayer.DisplayName
-	ProfileName.ZIndex = 4
-
-	local ProfileUser = Instance.new("TextLabel", ProfileCard)
-	ProfileUser.Size = UDim2.new(1, -42, 0, 12)
-	ProfileUser.Position = UDim2.new(0, 37, 0, 20)
-	ProfileUser.BackgroundTransparency = 1
-	ProfileUser.Font = Enum.Font.Gotham
-	ProfileUser.TextSize = 9
-	ProfileUser.TextColor3 = Theme.Muted
-	ProfileUser.TextXAlignment = Enum.TextXAlignment.Left
-	ProfileUser.TextTruncate = Enum.TextTruncate.AtEnd
-	ProfileUser.Text = "@" .. LocalPlayer.Name
-	ProfileUser.ZIndex = 4
+	table.insert(StatusCallbacks, function()
+		if ActiveStatLabel and ActiveStatLabel.Parent then
+			local c = countActiveToggles()
+			ActiveStatLabel.Text = "Bật: " .. c .. "/" .. #TOGGLE_KEYS
+			ActiveStatLabel.TextColor3 = c > 0 and Theme.Accent or Theme.SubText
+		end
+		if SaveStatLabel and SaveStatLabel.Parent then
+			SaveStatLabel.Text = SaveData.SaveEnabled and "LƯU: ON" or "LƯU: OFF"
+			SaveStatLabel.TextColor3 = SaveData.SaveEnabled and Theme.Success or Theme.Muted
+		end
+	end)
 end
 
 local TopHeader = Instance.new("Frame", MainFrame)
-TopHeader.Size = UDim2.new(1, -138, 0, 36)
-TopHeader.Position = UDim2.new(0, 136, 0, 2)
-TopHeader.BackgroundColor3 = Theme.Sidebar
-TopHeader.BackgroundTransparency = 0.48
+TopHeader.Size = UDim2.new(1, -143, 0, 42)
+TopHeader.Position = UDim2.new(0, 143, 0, 2)
+TopHeader.BackgroundColor3 = Theme.BgElevated
+TopHeader.BackgroundTransparency = 0.45
 TopHeader.BorderSizePixel = 0
 TopHeader.ZIndex = 3
 
 local HeaderTitle = Instance.new("TextLabel", TopHeader)
-HeaderTitle.Size = UDim2.new(1, -124, 1, 0)
-HeaderTitle.Position = UDim2.new(0, 4, 0, 0)
+HeaderTitle.Size = UDim2.new(1, -60, 0, 18)
+HeaderTitle.Position = UDim2.new(0, 14, 0, 6)
 HeaderTitle.BackgroundTransparency = 1
 HeaderTitle.Font = Enum.Font.GothamBlack
-HeaderTitle.TextSize = 12
+HeaderTitle.TextSize = 13
 HeaderTitle.TextColor3 = Theme.Text
 HeaderTitle.TextXAlignment = Enum.TextXAlignment.Left
-HeaderTitle.TextTruncate = Enum.TextTruncate.AtEnd
 HeaderTitle.Text = "Di Chuyển & Vật Lý"
-HeaderTitle.ZIndex = 3
+HeaderTitle.ZIndex = 4
 
-ActiveBadgeLabel = Instance.new("TextLabel", TopHeader)
-ActiveBadgeLabel.Size = UDim2.new(0, 82, 0, 22)
-ActiveBadgeLabel.Position = UDim2.new(1, -114, 0.5, -11)
-ActiveBadgeLabel.BackgroundColor3 = Theme.Card
-ActiveBadgeLabel.BackgroundTransparency = 0.2
-ActiveBadgeLabel.Font = Enum.Font.GothamBold
-ActiveBadgeLabel.TextSize = 10
-ActiveBadgeLabel.TextColor3 = Theme.Accent
-ActiveBadgeLabel.Text = "0 đang bật"
-ActiveBadgeLabel.ZIndex = 4
-addCorner(ActiveBadgeLabel, 6)
-addStroke(ActiveBadgeLabel, 1, false, Theme.Divider, 0.3)
-registerAccent(ActiveBadgeLabel, "TextColor3")
-
-updateActiveCountUI = function()
-	if ActiveBadgeLabel and ActiveBadgeLabel.Parent then
-		local count = countActiveFeatures()
-		ActiveBadgeLabel.Text = count > 0 and ("● " .. count .. " đang bật") or "0 đang bật"
-	end
-end
+local HeaderSub = Instance.new("TextLabel", TopHeader)
+HeaderSub.Size = UDim2.new(1, -60, 0, 13)
+HeaderSub.Position = UDim2.new(0, 14, 0, 23)
+HeaderSub.BackgroundTransparency = 1
+HeaderSub.Font = Enum.Font.Gotham
+HeaderSub.TextSize = 9.5
+HeaderSub.TextColor3 = Theme.Muted
+HeaderSub.TextXAlignment = Enum.TextXAlignment.Left
+HeaderSub.Text = "RightShift ẩn/hiện • Tự động đồng bộ công tắc"
+HeaderSub.ZIndex = 4
 
 do
+	local HeaderLine = Instance.new("Frame", TopHeader)
+	HeaderLine.Size = UDim2.new(1, 0, 0, 1)
+	HeaderLine.Position = UDim2.new(0, 0, 1, -1)
+	HeaderLine.BackgroundColor3 = Theme.BorderSubtle
+	HeaderLine.BackgroundTransparency = 0.4
+	HeaderLine.BorderSizePixel = 0
+	HeaderLine.ZIndex = 4
+
 	local MinBtn = Instance.new("TextButton", TopHeader)
-	MinBtn.Size = UDim2.new(0, 24, 0, 24)
-	MinBtn.Position = UDim2.new(1, -28, 0.5, -12)
+	MinBtn.Size = UDim2.new(0, 26, 0, 26)
+	MinBtn.Position = UDim2.new(1, -36, 0.5, -13)
 	MinBtn.BackgroundColor3 = Theme.Card
-	MinBtn.TextColor3 = Theme.Muted
+	MinBtn.TextColor3 = Theme.SubText
 	MinBtn.Font = Enum.Font.GothamBold
-	MinBtn.TextSize = 13
+	MinBtn.TextSize = 12
 	MinBtn.Text = "—"
-	MinBtn.ZIndex = 4
-	addCorner(MinBtn, 6)
-	addStroke(MinBtn, 1, false, Theme.Divider, 0.35)
+	MinBtn.ZIndex = 5
+	addCorner(MinBtn, 7)
+	addStroke(MinBtn, 1, false, Theme.BorderSubtle, 0.4)
 	addButtonFX(MinBtn, Theme.CardHover, Theme.Card, "Click")
 	MinBtn.Activated:Connect(function()
 		MainFrame.Visible = false
 	end)
-
-	local HeaderLine = Instance.new("Frame", MainFrame)
-	HeaderLine.Size = UDim2.new(1, -150, 0, 1)
-	HeaderLine.Position = UDim2.new(0, 142, 0, 38)
-	HeaderLine.BackgroundColor3 = Theme.Divider
-	HeaderLine.BackgroundTransparency = 0.45
-	HeaderLine.BorderSizePixel = 0
-	HeaderLine.ZIndex = 2
 end
 
 local ContentArea = Instance.new("Frame", MainFrame)
 ContentArea.Name = "ContentArea"
-ContentArea.Size = UDim2.new(1, -144, 1, -50)
-ContentArea.Position = UDim2.new(0, 139, 0, 42)
+ContentArea.Size = UDim2.new(1, -152, 1, -54)
+ContentArea.Position = UDim2.new(0, 148, 0, 48)
 ContentArea.BackgroundTransparency = 1
 ContentArea.ZIndex = 2
 
@@ -1544,14 +1106,14 @@ local function makeScrollContainer()
 	sf.Visible = false
 
 	local layout = Instance.new("UIListLayout", sf)
-	layout.Padding = UDim.new(0, 6)
+	layout.Padding = UDim.new(0, 7)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 
 	local pad = Instance.new("UIPadding", sf)
-	pad.PaddingLeft = UDim.new(0, 4)
+	pad.PaddingLeft = UDim.new(0, 6)
 	pad.PaddingTop = UDim.new(0, 4)
-	pad.PaddingRight = UDim.new(0, 8)
-	pad.PaddingBottom = UDim.new(0, 10)
+	pad.PaddingRight = UDim.new(0, 10)
+	pad.PaddingBottom = UDim.new(0, 14)
 
 	registerAccent(sf, "ScrollBarImageColor3")
 	return sf
@@ -1568,6 +1130,232 @@ ContainerWorld.Visible = false
 local ContainerSettings = makeScrollContainer()
 
 -- ==========================================
+-- TRẠNG THÁI TÍNH NĂNG (ĐỒNG BỘ TRỰC TIẾP VỚI SaveData.Toggles)
+-- ==========================================
+local State = {
+	SpeedVal = SaveData.SpeedVal,
+	JumpVal = SaveData.JumpVal,
+	FovVal = SaveData.FovVal,
+	FreecamSpeedVal = SaveData.FreecamSpeedVal,
+	floatMoveSpeed = SaveData.FloatSpeedVal,
+	currentFloatHeight = 0,
+	isHoldingUp = false,
+	isHoldingDown = false,
+	SavedLocation = SaveData.SavedPos and CFrame.new(SaveData.SavedPos.X, SaveData.SavedPos.Y, SaveData.SavedPos.Z) or nil,
+}
+for _, key in ipairs(TOGGLE_KEYS) do
+	State[key] = SaveData.Toggles[key] == true
+end
+
+local function setToggleState(key, value)
+	local b = value == true
+	State[key] = b
+	SaveData.Toggles[key] = b
+	writeSaveFile()
+	refreshStatusUI()
+end
+
+local OrigLighting = {
+	Brightness = Lighting.Brightness,
+	ClockTime = Lighting.ClockTime,
+	FogEnd = Lighting.FogEnd,
+	GlobalShadows = Lighting.GlobalShadows,
+	Ambient = Lighting.Ambient,
+}
+
+-- ==========================================
+-- BUILDER COMPONENT (OBSIDIAN GLASS)
+-- ==========================================
+local function makeSectionHeader(parent, text)
+	local holder = Instance.new("Frame", parent)
+	holder.Size = UDim2.new(1, 0, 0, 20)
+	holder.BackgroundTransparency = 1
+
+	local lbl = Instance.new("TextLabel", holder)
+	lbl.Size = UDim2.new(1, -4, 1, 0)
+	lbl.Position = UDim2.new(0, 2, 0, 2)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 10
+	lbl.TextColor3 = Theme.Muted
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Text = text
+	return holder
+end
+
+local function makeCard(parent, height)
+	local frame = Instance.new("Frame", parent)
+	frame.Size = UDim2.new(1, 0, 0, height or 46)
+	frame.BackgroundColor3 = Theme.Card
+	frame.BackgroundTransparency = 0.14
+	frame.BorderSizePixel = 0
+	addCorner(frame, 10)
+	local st = addStroke(frame, 1, true, Theme.BorderSubtle, 0.55, true)
+
+	frame.MouseEnter:Connect(function()
+		TweenService:Create(frame, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {BackgroundColor3 = Theme.CardHover}):Play()
+	end)
+	frame.MouseLeave:Connect(function()
+		TweenService:Create(frame, TweenInfo.new(0.14, Enum.EasingStyle.Quad), {BackgroundColor3 = Theme.Card}):Play()
+	end)
+	return frame, st
+end
+
+local function makeSwitch(parent, callback, defaultState, saveKey)
+	local state = defaultState == true
+	local btn = Instance.new("TextButton", parent)
+	btn.Size = UDim2.new(0, 44, 0, 24)
+	btn.Position = UDim2.new(1, -54, 0.5, -12)
+	btn.BackgroundColor3 = state and Theme.Accent or Theme.SwitchOff
+	btn.Text = ""
+	btn.AutoButtonColor = false
+	addCorner(btn, 12)
+	local swStroke = addStroke(btn, 1, false, state and Theme.Accent or Theme.BorderSubtle, state and 0.15 or 0.45)
+
+	local knob = Instance.new("Frame", btn)
+	knob.Size = UDim2.new(0, 18, 0, 18)
+	knob.Position = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
+	knob.BackgroundColor3 = state and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(190, 200, 222)
+	addCorner(knob, 9)
+
+	local function applyVisual(newVal, instant)
+		state = newVal == true
+		local bgCol = state and Theme.Accent or Theme.SwitchOff
+		local pos = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
+		local knobCol = state and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(190, 200, 222)
+		swStroke.Color = state and Theme.Accent or Theme.BorderSubtle
+		swStroke.Transparency = state and 0.15 or 0.45
+		if instant then
+			btn.BackgroundColor3 = bgCol
+			knob.Position = pos
+			knob.BackgroundColor3 = knobCol
+		else
+			TweenService:Create(btn, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = bgCol}):Play()
+			TweenService:Create(knob, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {Position = pos, BackgroundColor3 = knobCol}):Play()
+		end
+	end
+
+	local controller = {
+		Button = btn,
+		GetState = function() return state end,
+		SetState = function(newVal, fireCallback, instant)
+			applyVisual(newVal, instant)
+			if fireCallback and callback then
+				callback(newVal == true)
+			end
+		end,
+	}
+
+	if saveKey then
+		SwitchControllers[saveKey] = controller
+	end
+	table.insert(ActiveSwitches, {
+		Btn = btn,
+		Stroke = swStroke,
+		IsOn = function() return state end,
+	})
+
+	btn.Activated:Connect(function()
+		local nextVal = not state
+		playSound("Toggle", 0.3, nextVal and 1.24 or 0.86)
+		applyVisual(nextVal, false)
+		if callback then callback(nextVal) end
+	end)
+	return controller
+end
+
+local function createFeatureToggle(parent, text, subText, callback, defaultState, saveKey)
+	local hasSub = (subText ~= nil and subText ~= "")
+	local frame = makeCard(parent, hasSub and 48 or 42)
+
+	local label = Instance.new("TextLabel", frame)
+	label.Size = UDim2.new(1, -76, 0, hasSub and 18 or 42)
+	label.Position = UDim2.new(0, 12, 0, hasSub and 7 or 0)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = 11
+	label.TextColor3 = Theme.Text
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.Text = text
+
+	if hasSub then
+		local desc = Instance.new("TextLabel", frame)
+		desc.Size = UDim2.new(1, -76, 0, 14)
+		desc.Position = UDim2.new(0, 12, 0, 26)
+		desc.BackgroundTransparency = 1
+		desc.Font = Enum.Font.Gotham
+		desc.TextSize = 9.5
+		desc.TextColor3 = Theme.Muted
+		desc.TextXAlignment = Enum.TextXAlignment.Left
+		desc.TextTruncate = Enum.TextTruncate.AtEnd
+		desc.Text = subText
+	end
+
+	makeSwitch(frame, callback, defaultState, saveKey)
+	return frame
+end
+
+local function createInputToggle(parent, text, subText, defaultVal, valueColor, onValueChange, onToggle, defaultState, saveKey)
+	local frame = makeCard(parent, 50)
+	local lastValidVal = defaultVal
+
+	local label = Instance.new("TextLabel", frame)
+	label.Size = UDim2.new(1, -134, 0, 18)
+	label.Position = UDim2.new(0, 12, 0, 8)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = 11
+	label.TextColor3 = Theme.Text
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.Text = text
+
+	local desc = Instance.new("TextLabel", frame)
+	desc.Size = UDim2.new(1, -134, 0, 14)
+	desc.Position = UDim2.new(0, 12, 0, 27)
+	desc.BackgroundTransparency = 1
+	desc.Font = Enum.Font.Gotham
+	desc.TextSize = 9.5
+	desc.TextColor3 = Theme.Muted
+	desc.TextXAlignment = Enum.TextXAlignment.Left
+	desc.TextTruncate = Enum.TextTruncate.AtEnd
+	desc.Text = subText or ""
+
+	local box = Instance.new("TextBox", frame)
+	box.Size = UDim2.new(0, 56, 0, 26)
+	box.Position = UDim2.new(1, -118, 0.5, -13)
+	box.BackgroundColor3 = Theme.Input
+	box.TextColor3 = valueColor or Theme.Accent
+	box.Font = Enum.Font.GothamBold
+	box.TextSize = 11
+	box.Text = tostring(defaultVal)
+	box.ClearTextOnFocus = false
+	addCorner(box, 7)
+	local boxStroke = addStroke(box, 1, false, Theme.BorderSubtle, 0.35)
+
+	box.Focused:Connect(function()
+		boxStroke.Color = valueColor or Theme.Accent
+		boxStroke.Transparency = 0.1
+	end)
+	box.FocusLost:Connect(function()
+		boxStroke.Color = Theme.BorderSubtle
+		boxStroke.Transparency = 0.35
+		local num = tonumber(box.Text)
+		if num then
+			lastValidVal = num
+			onValueChange(num)
+			playSound("Click", 0.2, 1.2)
+		else
+			box.Text = tostring(lastValidVal)
+		end
+	end)
+
+	makeSwitch(frame, onToggle, defaultState == true, saveKey)
+	return frame
+end
+
+-- ==========================================
 -- DEX EXPLORER (TAB WORLD)
 -- ==========================================
 local StopCameraView, PlayDexLoadingAnimation, RenderFolder
@@ -1577,14 +1365,14 @@ do
 	DexMain.BackgroundTransparency = 1
 
 	local DexTitleBar = Instance.new("Frame", DexMain)
-	DexTitleBar.Size = UDim2.new(1, 0, 0, 26)
+	DexTitleBar.Size = UDim2.new(1, 0, 0, 28)
 	DexTitleBar.BackgroundColor3 = Theme.Card
 	DexTitleBar.BorderSizePixel = 0
-	addCorner(DexTitleBar, 8)
-	addStroke(DexTitleBar, 1, false, Theme.Divider, 0.35)
+	addCorner(DexTitleBar, 9)
+	addStroke(DexTitleBar, 1, false, Theme.BorderSubtle, 0.45)
 
 	local PathText = Instance.new("TextLabel", DexTitleBar)
-	PathText.Size = UDim2.new(1, -14, 1, 0)
+	PathText.Size = UDim2.new(1, -18, 1, 0)
 	PathText.Position = UDim2.new(0, 10, 0, 0)
 	PathText.BackgroundTransparency = 1
 	PathText.Text = "📁 game"
@@ -1595,83 +1383,89 @@ do
 	PathText.TextXAlignment = Enum.TextXAlignment.Left
 
 	local BackBtn = Instance.new("TextButton", DexMain)
-	BackBtn.Size = UDim2.new(0, 66, 0, 26)
-	BackBtn.Position = UDim2.new(0, 0, 0, 32)
+	BackBtn.Size = UDim2.new(0, 72, 0, 28)
+	BackBtn.Position = UDim2.new(0, 0, 0, 34)
 	BackBtn.BackgroundColor3 = Theme.Card
 	BackBtn.TextColor3 = Theme.Text
 	BackBtn.Text = "⬅ Trở về"
 	BackBtn.Font = Enum.Font.GothamBold
 	BackBtn.TextSize = 10
-	addCorner(BackBtn, 6)
-	addStroke(BackBtn, 1, false, Theme.Divider, 0.35)
+	addCorner(BackBtn, 8)
+	addStroke(BackBtn, 1, false, Theme.BorderSubtle, 0.45)
 	addButtonFX(BackBtn, Theme.CardHover, Theme.Card, "Click")
 
 	local SearchBox = Instance.new("TextBox", DexMain)
-	SearchBox.Size = UDim2.new(1, -72, 0, 26)
-	SearchBox.Position = UDim2.new(0, 72, 0, 32)
+	SearchBox.Size = UDim2.new(1, -78, 0, 28)
+	SearchBox.Position = UDim2.new(0, 78, 0, 34)
 	SearchBox.BackgroundColor3 = Theme.Input
 	SearchBox.TextColor3 = Theme.Text
 	SearchBox.Text = ""
-	SearchBox.PlaceholderText = "🔍 Tìm tên object..."
+	SearchBox.PlaceholderText = "Tìm tên object trong game..."
 	SearchBox.PlaceholderColor3 = Theme.Muted
 	SearchBox.Font = Enum.Font.Gotham
 	SearchBox.TextSize = 11
 	SearchBox.ClearTextOnFocus = false
-	addCorner(SearchBox, 6)
-	addStroke(SearchBox, 1, false, Theme.Divider, 0.4)
+	addCorner(SearchBox, 8)
+	addStroke(SearchBox, 1, false, Theme.BorderSubtle, 0.45)
 
 	local ScrollList = Instance.new("ScrollingFrame", DexMain)
-	ScrollList.Size = UDim2.new(1, 0, 1, -96)
-	ScrollList.Position = UDim2.new(0, 0, 0, 64)
-	ScrollList.BackgroundColor3 = Color3.fromRGB(9, 10, 15)
-	ScrollList.BackgroundTransparency = 0.35
+	ScrollList.Size = UDim2.new(1, 0, 1, -102)
+	ScrollList.Position = UDim2.new(0, 0, 0, 68)
+	ScrollList.BackgroundColor3 = Color3.fromRGB(7, 9, 13)
+	ScrollList.BackgroundTransparency = 0.25
 	ScrollList.BorderSizePixel = 0
 	ScrollList.CanvasSize = UDim2.new(0, 0, 0, 0)
 	ScrollList.ScrollBarThickness = 3
 	ScrollList.ScrollBarImageColor3 = Theme.Accent
 	ScrollList.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	addCorner(ScrollList, 8)
-	addStroke(ScrollList, 1, false, Theme.Divider, 0.45)
+	addCorner(ScrollList, 10)
+	addStroke(ScrollList, 1, false, Theme.BorderSubtle, 0.5)
+
+	local ListPad = Instance.new("UIPadding", ScrollList)
+	ListPad.PaddingLeft = UDim.new(0, 4)
+	ListPad.PaddingRight = UDim.new(0, 4)
+	ListPad.PaddingTop = UDim.new(0, 4)
+	ListPad.PaddingBottom = UDim.new(0, 4)
 
 	local UIListDex = Instance.new("UIListLayout", ScrollList)
 	UIListDex.SortOrder = Enum.SortOrder.LayoutOrder
 	UIListDex.Padding = UDim.new(0, 3)
 
 	local ActionFrame = Instance.new("Frame", DexMain)
-	ActionFrame.Size = UDim2.new(1, 0, 0, 26)
-	ActionFrame.Position = UDim2.new(0, 0, 1, -26)
+	ActionFrame.Size = UDim2.new(1, 0, 0, 28)
+	ActionFrame.Position = UDim2.new(0, 0, 1, -28)
 	ActionFrame.BackgroundTransparency = 1
 
 	local UIListAction = Instance.new("UIListLayout", ActionFrame)
 	UIListAction.FillDirection = Enum.FillDirection.Horizontal
-	UIListAction.Padding = UDim.new(0, 4)
+	UIListAction.Padding = UDim.new(0, 5)
 
 	local function createActionButton(text, color, widthScale)
 		local btn = Instance.new("TextButton", ActionFrame)
-		btn.Size = UDim2.new(widthScale, -3, 1, 0)
+		btn.Size = UDim2.new(widthScale, -4, 1, 0)
 		btn.BackgroundColor3 = color
 		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 		btn.Text = text
 		btn.Font = Enum.Font.GothamBold
 		btn.TextSize = 10
 		btn.Visible = false
-		addCorner(btn, 6)
+		addCorner(btn, 7)
 		addButtonFX(btn, nil, nil, "Click")
 		return btn
 	end
 
-	local BtnCopyName = createActionButton("⭐ Copy", Color3.fromRGB(195, 130, 0), 0.25)
-	local BtnDelete = createActionButton("🗑 Xóa", Color3.fromRGB(175, 48, 55), 0.22)
-	local BtnTP = createActionButton("⚡ TP", Color3.fromRGB(0, 135, 215), 0.23)
-	local BtnView = createActionButton("🎥 Cam", Color3.fromRGB(0, 165, 110), 0.30)
+	local BtnCopyName = createActionButton("Copy tên", Color3.fromRGB(190, 128, 12), 0.25)
+	local BtnDelete = createActionButton("Xóa", Color3.fromRGB(190, 52, 62), 0.22)
+	local BtnTP = createActionButton("TP tới", Color3.fromRGB(0, 132, 218), 0.23)
+	local BtnView = createActionButton("Xem Cam", Color3.fromRGB(14, 168, 114), 0.30)
 
 	local DexLoadingFrame = Instance.new("Frame", ContainerWorld)
 	DexLoadingFrame.Size = UDim2.new(1, 0, 1, 0)
 	DexLoadingFrame.BackgroundColor3 = Theme.Bg
-	DexLoadingFrame.BackgroundTransparency = 0.12
+	DexLoadingFrame.BackgroundTransparency = 0.08
 	DexLoadingFrame.ZIndex = 10
 	DexLoadingFrame.Visible = false
-	addCorner(DexLoadingFrame, 10)
+	addCorner(DexLoadingFrame, 12)
 
 	local DexLoadingText = Instance.new("TextLabel", DexLoadingFrame)
 	DexLoadingText.Size = UDim2.new(1, 0, 0, 26)
@@ -1760,24 +1554,20 @@ do
 		end
 	end
 
-	local function getDebugKey(inst)
-		local okId, id = pcall(function() return inst:GetDebugId() end)
-		return (okId and id) or inst.Name
-	end
-
 	local function CreateItemRow(child)
 		if child.Name == "ModernDashboardHUB" or child.Name == "MinhDucHubSounds" or child == SelectionHighlight then return nil end
 		local row = Instance.new("Frame")
-		row.Name = getDebugKey(child)
-		row.Size = UDim2.new(1, -4, 0, 27)
-		row.BackgroundColor3 = (SelectedObject == child) and Color3.fromRGB(0, 110, 210) or Theme.Card
+		row.Name = pcall(function() return child:GetDebugId() end) and child:GetDebugId() or child.Name
+		row.Size = UDim2.new(1, -2, 0, 28)
+		row.BackgroundColor3 = (SelectedObject == child) and Color3.fromRGB(0, 108, 205) or Theme.Card
 		row.BorderSizePixel = 0
 		row.LayoutOrder = 100
 		row.Parent = ScrollList
 		addCorner(row, 6)
 
 		local selectBtn = Instance.new("TextButton", row)
-		selectBtn.Size = UDim2.new(0.76, 0, 1, 0)
+		selectBtn.Size = UDim2.new(1, -56, 1, 0)
+		selectBtn.Position = UDim2.new(0, 4, 0, 0)
 		selectBtn.BackgroundTransparency = 1
 		selectBtn.TextColor3 = Theme.Text
 		selectBtn.TextXAlignment = Enum.TextXAlignment.Left
@@ -1785,28 +1575,28 @@ do
 		selectBtn.TextSize = 10
 		selectBtn.TextTruncate = Enum.TextTruncate.AtEnd
 		local hasChildren = #child:GetChildren() > 0
-		selectBtn.Text = " " .. (hasChildren and "📂 " or "📄 ") .. child.Name .. " [" .. child.ClassName .. "]"
+		selectBtn.Text = (hasChildren and "📂 " or "📄 ") .. child.Name .. "  ·  " .. child.ClassName
 
 		selectBtn.Activated:Connect(function()
-			playSound("Click", 0.24, 1.15)
+			playSound("Click", 0.25, 1.15)
 			if SelectedBtn and SelectedBtn.Parent then SelectedBtn.BackgroundColor3 = Theme.Card end
 			SelectedObject = child
 			SelectedBtn = row
-			row.BackgroundColor3 = Color3.fromRGB(0, 110, 210)
+			row.BackgroundColor3 = Color3.fromRGB(0, 108, 205)
 			UpdateActionButtons(child)
 		end)
 
 		if hasChildren then
 			local openBtn = Instance.new("TextButton", row)
-			openBtn.Size = UDim2.new(0, 46, 0, 20)
-			openBtn.Position = UDim2.new(1, -50, 0.5, -10)
-			openBtn.BackgroundColor3 = Color3.fromRGB(0, 155, 115)
+			openBtn.Size = UDim2.new(0, 48, 0, 20)
+			openBtn.Position = UDim2.new(1, -52, 0.5, -10)
+			openBtn.BackgroundColor3 = Color3.fromRGB(14, 152, 110)
 			openBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-			openBtn.Text = "Vào ➔"
+			openBtn.Text = "Mở →"
 			openBtn.Font = Enum.Font.GothamBold
 			openBtn.TextSize = 9
 			addCorner(openBtn, 5)
-			addButtonFX(openBtn, Color3.fromRGB(0, 185, 135), Color3.fromRGB(0, 155, 115), "Click")
+			addButtonFX(openBtn, Color3.fromRGB(20, 182, 132), Color3.fromRGB(14, 152, 110), "Click")
 			openBtn.Activated:Connect(function()
 				PlayDexLoadingAnimation("Đang tải thư mục...", function() RenderFolder(child) end)
 			end)
@@ -1814,40 +1604,28 @@ do
 		return row
 	end
 
-	local renderToken, searchToken = 0, 0
-
 	RenderFolder = function(targetParent)
-		renderToken += 1
-		searchToken += 1
-		local myToken = renderToken
 		CurrentFolder = targetParent
 		PathText.Text = "📁 " .. targetParent:GetFullName()
-		if ChildAddedConn then ChildAddedConn:Disconnect() ChildAddedConn = nil end
-		if ChildRemovedConn then ChildRemovedConn:Disconnect() ChildRemovedConn = nil end
+		if ChildAddedConn then ChildAddedConn:Disconnect() end
+		if ChildRemovedConn then ChildRemovedConn:Disconnect() end
 		for _, item in ipairs(ScrollList:GetChildren()) do
 			if item:IsA("Frame") or item:IsA("TextButton") then item:Destroy() end
 		end
+		for _, child in ipairs(targetParent:GetChildren()) do
+			CreateItemRow(child)
+		end
 		UpdateActionButtons(SelectedObject)
 
-		local children = targetParent:GetChildren()
-		task.spawn(function()
-			for i, child in ipairs(children) do
-				if myToken ~= renderToken or not Runtime.isCurrent() then return end
-				CreateItemRow(child)
-				if i % 35 == 0 then task.wait() end
-			end
-		end)
-
 		ChildAddedConn = targetParent.ChildAdded:Connect(function(child)
-			if not Runtime.isCurrent() then return end
 			if SearchBox.Text == "" and MainFrame.Visible and ContainerWorld.Visible then
 				CreateItemRow(child)
 			end
 		end)
 		ChildRemovedConn = targetParent.ChildRemoved:Connect(function(child)
-			if not Runtime.isCurrent() then return end
 			if MainFrame.Visible and ContainerWorld.Visible then
-				local row = ScrollList:FindFirstChild(getDebugKey(child))
+				local id = pcall(function() return child:GetDebugId() end) and child:GetDebugId() or child.Name
+				local row = ScrollList:FindFirstChild(id)
 				if row then
 					if SelectedObject == child then SelectedObject = nil UpdateActionButtons(nil) end
 					row:Destroy()
@@ -1857,76 +1635,44 @@ do
 	end
 
 	SearchBox.FocusLost:Connect(function()
-		if not Runtime.isCurrent() then return end
 		if SearchBox.Text == "" then RenderFolder(CurrentFolder) return end
-		renderToken += 1
-		searchToken += 1
-		local mySearch = searchToken
-		if ChildAddedConn then ChildAddedConn:Disconnect() ChildAddedConn = nil end
-		if ChildRemovedConn then ChildRemovedConn:Disconnect() ChildRemovedConn = nil end
+		if ChildAddedConn then ChildAddedConn:Disconnect() end
+		if ChildRemovedConn then ChildRemovedConn:Disconnect() end
 		local query = SearchBox.Text:lower()
 		for _, item in ipairs(ScrollList:GetChildren()) do
 			if item:IsA("Frame") or item:IsA("TextButton") then item:Destroy() end
 		end
-		PathText.Text = "🔍 Đang tìm: " .. query
-
-		-- Quét BFS chia lô theo service (KHÔNG gọi game:GetDescendants() để tránh đơ Delta mobile)
-		task.spawn(function()
-			local queue = {Workspace, Players, Lighting, game:GetService("ReplicatedStorage")}
-			pcall(function() table.insert(queue, game:GetService("StarterGui")) end)
-			pcall(function() table.insert(queue, game:GetService("StarterPack")) end)
-			local head, count, scanned = 1, 0, 0
-			local maxResults, maxScanned = 100, 5000
-			while head <= #queue and count < maxResults and scanned < maxScanned do
-				if mySearch ~= searchToken or not Runtime.isCurrent() then return end
-				local current = queue[head]
-				head += 1
-				local okChildren, kids = pcall(function() return current:GetChildren() end)
-				if okChildren and kids then
-					for _, obj in ipairs(kids) do
-						scanned += 1
-						if obj.Name ~= "ModernDashboardHUB" and obj.Name ~= "MinhDucHubSounds" then
-							if obj.Name:lower():find(query, 1, true) then
-								count += 1
-								local row = Instance.new("Frame", ScrollList)
-								row.Size = UDim2.new(1, -4, 0, 26)
-								row.BackgroundColor3 = Theme.Card
-								row.BorderSizePixel = 0
-								addCorner(row, 6)
-								local btn = Instance.new("TextButton", row)
-								btn.Size = UDim2.new(1, 0, 1, 0)
-								btn.BackgroundTransparency = 1
-								btn.TextColor3 = Theme.Text
-								btn.Text = " 📄 " .. obj:GetFullName() .. " [" .. obj.ClassName .. "]"
-								btn.TextXAlignment = Enum.TextXAlignment.Left
-								btn.Font = Enum.Font.GothamMedium
-								btn.TextSize = 10
-								btn.TextTruncate = Enum.TextTruncate.AtEnd
-								btn.Activated:Connect(function()
-									playSound("Click", 0.24, 1.15)
-									if SelectedBtn and SelectedBtn.Parent then SelectedBtn.BackgroundColor3 = Theme.Card end
-									SelectedObject = obj
-									SelectedBtn = row
-									row.BackgroundColor3 = Color3.fromRGB(0, 110, 210)
-									UpdateActionButtons(obj)
-								end)
-								if count >= maxResults then break end
-							end
-							if #queue < maxScanned then
-								table.insert(queue, obj)
-							end
-						end
-						if scanned % 200 == 0 then
-							task.wait()
-							if mySearch ~= searchToken or not Runtime.isCurrent() then return end
-						end
-					end
-				end
+		PathText.Text = "🔍 Tìm kiếm: " .. query
+		local count = 0
+		for _, obj in ipairs(game:GetDescendants()) do
+			if count >= 120 then break end
+			if obj.Name:lower():find(query, 1, true) then
+				count += 1
+				local row = Instance.new("Frame", ScrollList)
+				row.Size = UDim2.new(1, -2, 0, 27)
+				row.BackgroundColor3 = Theme.Card
+				row.BorderSizePixel = 0
+				addCorner(row, 6)
+				local btn = Instance.new("TextButton", row)
+				btn.Size = UDim2.new(1, -8, 1, 0)
+				btn.Position = UDim2.new(0, 6, 0, 0)
+				btn.BackgroundTransparency = 1
+				btn.TextColor3 = Theme.Text
+				btn.Text = "📄 " .. obj:GetFullName() .. "  ·  " .. obj.ClassName
+				btn.TextXAlignment = Enum.TextXAlignment.Left
+				btn.Font = Enum.Font.GothamMedium
+				btn.TextSize = 10
+				btn.TextTruncate = Enum.TextTruncate.AtEnd
+				btn.Activated:Connect(function()
+					playSound("Click", 0.25, 1.15)
+					if SelectedBtn and SelectedBtn.Parent then SelectedBtn.BackgroundColor3 = Theme.Card end
+					SelectedObject = obj
+					SelectedBtn = row
+					row.BackgroundColor3 = Color3.fromRGB(0, 108, 205)
+					UpdateActionButtons(obj)
+				end)
 			end
-			if mySearch == searchToken and Runtime.isCurrent() then
-				PathText.Text = "🔍 KQ (" .. count .. "): " .. query
-			end
-		end)
+		end
 	end)
 
 	BackBtn.Activated:Connect(function()
@@ -1977,16 +1723,16 @@ do
 			if hum then cam.CameraSubject = hum end
 		end
 		IsViewingCam = false
-		BtnView.Text = "🎥 Cam"
-		BtnView.BackgroundColor3 = Color3.fromRGB(0, 165, 110)
+		BtnView.Text = "Xem Cam"
+		BtnView.BackgroundColor3 = Color3.fromRGB(14, 168, 114)
 	end
 
 	BtnView.Activated:Connect(function()
 		if IsViewingCam then StopCameraView() return end
 		if not GetObjectCFrame(SelectedObject) then return end
 		IsViewingCam = true
-		BtnView.Text = "❌ Tắt"
-		BtnView.BackgroundColor3 = Color3.fromRGB(185, 48, 55)
+		BtnView.Text = "Tắt Cam"
+		BtnView.BackgroundColor3 = Color3.fromRGB(190, 52, 62)
 		local cam = Workspace.CurrentCamera
 		cam.CameraType = Enum.CameraType.Scriptable
 		CamAngleX, CamAngleY, CamDistance = 0, math.rad(-15), 12
@@ -2033,21 +1779,15 @@ do
 			end
 		end)
 	end)
-
-	Runtime.dexCleanup = function()
-		if ChildAddedConn then ChildAddedConn:Disconnect() ChildAddedConn = nil end
-		if ChildRemovedConn then ChildRemovedConn:Disconnect() ChildRemovedConn = nil end
-		if StopCameraView then pcall(StopCameraView) end
-	end
 end
 
 -- ==========================================
--- ĐIỀU HƯỚNG TABS
+-- ĐIỀU HƯỚNG TABS (OBSIDIAN GLASS)
 -- ==========================================
 local Tabs = {}
-local function createTabBtn(icon, labelText, titleText, targetContainer, onFirstOpen)
+local function createTabBtn(icon, labelText, titleText, subTitle, targetContainer, onFirstOpen)
 	local btn = Instance.new("TextButton", TabContainer)
-	btn.Size = UDim2.new(1, 0, 0, 31)
+	btn.Size = UDim2.new(1, 0, 0, 32)
 	btn.BackgroundColor3 = Theme.Card
 	btn.BackgroundTransparency = 1
 	btn.Text = ""
@@ -2057,7 +1797,7 @@ local function createTabBtn(icon, labelText, titleText, targetContainer, onFirst
 
 	local indicator = Instance.new("Frame", btn)
 	indicator.Size = UDim2.new(0, 3, 0, 16)
-	indicator.Position = UDim2.new(0, 3, 0.5, -8)
+	indicator.Position = UDim2.new(0, 4, 0.5, -8)
 	indicator.BackgroundColor3 = Theme.Accent
 	indicator.BorderSizePixel = 0
 	indicator.Visible = false
@@ -2065,31 +1805,42 @@ local function createTabBtn(icon, labelText, titleText, targetContainer, onFirst
 	registerAccent(indicator, "BackgroundColor3")
 
 	local lbl = Instance.new("TextLabel", btn)
-	lbl.Size = UDim2.new(1, -16, 1, 0)
-	lbl.Position = UDim2.new(0, 11, 0, 0)
+	lbl.Size = UDim2.new(1, -18, 1, 0)
+	lbl.Position = UDim2.new(0, 13, 0, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Font = Enum.Font.GothamMedium
 	lbl.TextSize = 11
 	lbl.TextColor3 = Theme.Muted
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.TextTruncate = Enum.TextTruncate.AtEnd
 	lbl.Text = icon .. "  " .. labelText
 	lbl.ZIndex = 4
 
-	local tabData = {Btn = btn, Ind = indicator, Lbl = lbl, Container = targetContainer, Title = titleText}
+	local tabData = {Btn = btn, Ind = indicator, Lbl = lbl, Container = targetContainer, Title = titleText, Sub = subTitle}
 	table.insert(Tabs, tabData)
 
+	btn.MouseEnter:Connect(function()
+		if not targetContainer.Visible then
+			TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundTransparency = 0.65}):Play()
+		end
+	end)
+	btn.MouseLeave:Connect(function()
+		if not targetContainer.Visible then
+			TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundTransparency = 1}):Play()
+		end
+	end)
+
 	btn.Activated:Connect(function()
-		playSound("Tab", 0.25, 1.15)
+		playSound("Tab", 0.28, 1.15)
 		for _, t in ipairs(Tabs) do
 			local active = (t == tabData)
 			t.Container.Visible = active
 			t.Ind.Visible = active
-			TweenService:Create(t.Btn, TweenInfo.new(0.16), {BackgroundTransparency = active and 0.14 or 1}):Play()
+			TweenService:Create(t.Btn, TweenInfo.new(0.16, Enum.EasingStyle.Quad), {BackgroundTransparency = active and 0.14 or 1}):Play()
 			t.Lbl.TextColor3 = active and Theme.Text or Theme.Muted
 			t.Lbl.Font = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
 		end
 		HeaderTitle.Text = titleText
+		HeaderSub.Text = subTitle
 		if onFirstOpen then onFirstOpen() end
 	end)
 	return tabData
@@ -2097,238 +1848,21 @@ end
 
 do
 	local IsDexLoadedFirstTime = false
-	local Tab1 = createTabBtn("🚀", "Movement", "Di Chuyển & Vật Lý", Container1)
-	createTabBtn("👁️", "Visuals / TP", "Hiển Thị & Dịch Chuyển", Container2)
-	createTabBtn("🎵", "Nhạc (ID)", "Trình Phát Nhạc", ContainerMusic)
-	createTabBtn("🌍", "World DEX", "DEX Explorer Pro", ContainerWorld, function()
+	local Tab1 = createTabBtn("🚀", "Di chuyển", "Di Chuyển & Vật Lý", "Tất cả công tắc đều được tự động lưu khi bật chế độ Lưu", Container1)
+	createTabBtn("👁", "Hiển thị", "Hiển Thị & Dịch Chuyển", "ESP, Fullbright, góc nhìn FOV và dịch chuyển nhanh", Container2)
+	createTabBtn("♪", "Nhạc (ID)", "Trình Phát Nhạc", "Tự động lưu ID bài hát, âm lượng và chế độ lặp", ContainerMusic)
+	createTabBtn("⌘", "World DEX", "DEX Explorer Pro", "Duyệt cấu trúc game, tìm kiếm và điều khiển camera", ContainerWorld, function()
 		if not IsDexLoadedFirstTime then
 			IsDexLoadedFirstTime = true
 			PlayDexLoadingAnimation("Khởi tạo DEX Explorer...", function() RenderFolder(game) end)
 		end
 	end)
-	createTabBtn("⚙️", "Settings", "Cài Đặt & Lưu Tiến Trình", ContainerSettings)
+	createTabBtn("⚙", "Cài đặt", "Cài Đặt & Lưu Trữ", "Quản lý tiến trình đã lưu, chủ đề màu và tiện ích", ContainerSettings)
 
 	Tab1.Btn.BackgroundTransparency = 0.14
 	Tab1.Ind.Visible = true
 	Tab1.Lbl.TextColor3 = Theme.Text
 	Tab1.Lbl.Font = Enum.Font.GothamBold
-end
-
--- ==========================================
--- BUILDER COMPONENT (V3.5 ĐỒNG BỘ MÀU & TRẠNG THÁI)
--- ==========================================
-local function createSectionHeader(parent, text)
-	local row = Instance.new("Frame", parent)
-	row.Size = UDim2.new(1, 0, 0, 22)
-	row.BackgroundTransparency = 1
-
-	local lbl = Instance.new("TextLabel", row)
-	lbl.Size = UDim2.new(1, 0, 1, -3)
-	lbl.BackgroundTransparency = 1
-	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 10
-	lbl.TextColor3 = Theme.Muted
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Text = text
-
-	local line = Instance.new("Frame", row)
-	line.Size = UDim2.new(1, 0, 0, 1)
-	line.Position = UDim2.new(0, 0, 1, -1)
-	line.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	line.BorderSizePixel = 0
-	line.Active = false
-	local lg = addGradient(line, Theme.Accent, Theme.Divider, 0, true)
-	lg.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.35),
-		NumberSequenceKeypoint.new(0.45, 0.72),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	return row
-end
-
-local function makeCard(parent, height)
-	local frame = Instance.new("Frame", parent)
-	frame.Size = UDim2.new(1, 0, 0, height or 44)
-	frame.BackgroundColor3 = Theme.Card
-	frame.BackgroundTransparency = 0.14
-	frame.BorderSizePixel = 0
-	addCorner(frame, 10)
-	local st = addStroke(frame, 1, false, Theme.Divider, 0.35)
-	pcall(function()
-		frame.MouseEnter:Connect(function()
-			TweenService:Create(frame, TweenInfo.new(0.14), {BackgroundColor3 = Theme.CardHover}):Play()
-			TweenService:Create(st, TweenInfo.new(0.14), {Color = Theme.Accent, Transparency = 0.45}):Play()
-		end)
-		frame.MouseLeave:Connect(function()
-			TweenService:Create(frame, TweenInfo.new(0.14), {BackgroundColor3 = Theme.Card}):Play()
-			TweenService:Create(st, TweenInfo.new(0.14), {Color = Theme.Divider, Transparency = 0.35}):Play()
-		end)
-	end)
-	return frame
-end
-
-local function makeSwitch(parent, callback, defaultState)
-	local state = (defaultState == true)
-	local btn = Instance.new("TextButton", parent)
-	btn.Size = UDim2.new(0, 44, 0, 24)
-	btn.Position = UDim2.new(1, -54, 0.5, -12)
-	btn.BackgroundColor3 = state and Theme.Accent or Theme.SwitchOff
-	btn.Text = ""
-	btn.AutoButtonColor = false
-	btn.ZIndex = 6
-	addCorner(btn, 12)
-	local swStroke = addStroke(btn, 1.2, false, state and Theme.Accent or Color3.fromRGB(255, 255, 255), state and 0.45 or 0.88)
-
-	local knob = Instance.new("Frame", btn)
-	knob.Size = UDim2.new(0, 18, 0, 18)
-	knob.Position = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
-	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	knob.Active = false
-	knob.ZIndex = 7
-	addCorner(knob, 9)
-
-	local function setVisual(newState, animate)
-		state = (newState == true)
-		local targetColor = state and Theme.Accent or Theme.SwitchOff
-		local targetPos = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
-		swStroke.Color = state and Theme.Accent or Color3.fromRGB(255, 255, 255)
-		swStroke.Transparency = state and 0.42 or 0.88
-		if animate then
-			TweenService:Create(btn, TweenInfo.new(0.15, Enum.EasingStyle.Quad), {BackgroundColor3 = targetColor}):Play()
-			TweenService:Create(knob, TweenInfo.new(0.15, Enum.EasingStyle.Quad), {Position = targetPos}):Play()
-		else
-			btn.BackgroundColor3 = targetColor
-			knob.Position = targetPos
-		end
-	end
-
-	registerSwitchTrack(btn, function() return state end)
-
-	btn.Activated:Connect(function()
-		setVisual(not state, true)
-		playSound("Toggle", 0.28, state and 1.25 or 0.85)
-		callback(state)
-		updateActiveCountUI()
-	end)
-
-	return {
-		Button = btn,
-		SetState = function(v, animate) setVisual(v, animate ~= false) end,
-		GetState = function() return state end,
-	}
-end
-
-local function createFeatureToggle(parent, text, subText, callback, defaultState, stateKey)
-	local hasSub = (subText ~= nil and subText ~= "")
-	local frame = makeCard(parent, hasSub and 48 or 42)
-
-	local label = Instance.new("TextLabel", frame)
-	label.Size = UDim2.new(1, -72, 0, hasSub and 18 or 24)
-	label.Position = UDim2.new(0, 12, 0, hasSub and 8 or 9)
-	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.GothamBold
-	label.TextSize = 11
-	label.TextColor3 = Theme.Text
-	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.TextTruncate = Enum.TextTruncate.AtEnd
-	label.Text = text
-
-	if hasSub then
-		local sub = Instance.new("TextLabel", frame)
-		sub.Size = UDim2.new(1, -72, 0, 14)
-		sub.Position = UDim2.new(0, 12, 0, 26)
-		sub.BackgroundTransparency = 1
-		sub.Font = Enum.Font.Gotham
-		sub.TextSize = 9.5
-		sub.TextColor3 = Theme.Muted
-		sub.TextXAlignment = Enum.TextXAlignment.Left
-		sub.TextTruncate = Enum.TextTruncate.AtEnd
-		sub.Text = subText
-	end
-
-	local sw = makeSwitch(frame, callback, defaultState)
-	if stateKey then SwitchRegistry[stateKey] = sw end
-	return frame, sw
-end
-
-local function createInputToggle(parent, text, subText, defaultVal, valueColor, defaultState, onValueChange, onToggle, stateKey)
-	local hasSub = (subText ~= nil and subText ~= "")
-	local lastValid = defaultVal
-	local frame = makeCard(parent, hasSub and 48 or 42)
-
-	local label = Instance.new("TextLabel", frame)
-	label.Size = UDim2.new(1, -130, 0, hasSub and 18 or 24)
-	label.Position = UDim2.new(0, 12, 0, hasSub and 8 or 9)
-	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.GothamBold
-	label.TextSize = 11
-	label.TextColor3 = Theme.Text
-	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.TextTruncate = Enum.TextTruncate.AtEnd
-	label.Text = text
-
-	if hasSub then
-		local sub = Instance.new("TextLabel", frame)
-		sub.Size = UDim2.new(1, -130, 0, 14)
-		sub.Position = UDim2.new(0, 12, 0, 26)
-		sub.BackgroundTransparency = 1
-		sub.Font = Enum.Font.Gotham
-		sub.TextSize = 9.5
-		sub.TextColor3 = Theme.Muted
-		sub.TextXAlignment = Enum.TextXAlignment.Left
-		sub.TextTruncate = Enum.TextTruncate.AtEnd
-		sub.Text = subText
-	end
-
-	local box = Instance.new("TextBox", frame)
-	box.Size = UDim2.new(0, 52, 0, 24)
-	box.Position = UDim2.new(1, -114, 0.5, -12)
-	box.BackgroundColor3 = Theme.Input
-	box.TextColor3 = valueColor or Theme.Accent
-	box.Font = Enum.Font.GothamBold
-	box.TextSize = 11
-	box.Text = tostring(defaultVal)
-	box.ZIndex = 6
-	addCorner(box, 6)
-	addStroke(box, 1, false, Theme.Divider, 0.35)
-	box.FocusLost:Connect(function()
-		local num = tonumber(box.Text)
-		if num then
-			lastValid = num
-			onValueChange(num)
-			playSound("Click", 0.2, 1.2)
-		else
-			box.Text = tostring(lastValid)
-		end
-	end)
-
-	local sw = makeSwitch(frame, onToggle, defaultState)
-	if stateKey then SwitchRegistry[stateKey] = sw end
-	return frame, sw, box
-end
-
-local OrigLighting = {
-	Brightness = Lighting.Brightness,
-	ClockTime = Lighting.ClockTime,
-	FogEnd = Lighting.FogEnd,
-	GlobalShadows = Lighting.GlobalShadows,
-	Ambient = Lighting.Ambient,
-}
-
-local function applyFullbright(enabled)
-	if enabled then
-		Lighting.Brightness = 2
-		Lighting.ClockTime = 14
-		Lighting.FogEnd = 100000
-		Lighting.GlobalShadows = false
-		Lighting.Ambient = Color3.fromRGB(178, 178, 178)
-	else
-		Lighting.Brightness = OrigLighting.Brightness
-		Lighting.ClockTime = OrigLighting.ClockTime
-		Lighting.FogEnd = OrigLighting.FogEnd
-		Lighting.GlobalShadows = OrigLighting.GlobalShadows
-		Lighting.Ambient = OrigLighting.Ambient
-	end
 end
 
 -- ==========================================
@@ -2340,41 +1874,25 @@ FloatExternalGui.Enabled = false
 safeParentGui(FloatExternalGui, 1010)
 
 local ExtFrame = Instance.new("Frame", FloatExternalGui)
-ExtFrame.Size = UDim2.new(0, 52, 0, 114)
-ExtFrame.Position = UDim2.new(0.86, 0, 0.58, 0)
+ExtFrame.Size = UDim2.new(0, 50, 0, 102)
+ExtFrame.Position = UDim2.new(0.86, 0, 0.56, 0)
 ExtFrame.BackgroundColor3 = Theme.Bg
 ExtFrame.BackgroundTransparency = 0.08
-addCorner(ExtFrame, 14)
-addStroke(ExtFrame, 1.5, true)
+addCorner(ExtFrame, 12)
+addStroke(ExtFrame, 1.4, true, Theme.Accent, 0.2)
 
 do
-	local DragBar = Instance.new("Frame", ExtFrame)
-	DragBar.Size = UDim2.new(0, 22, 0, 3)
-	DragBar.Position = UDim2.new(0.5, -11, 0, 7)
-	DragBar.BackgroundColor3 = Theme.Divider
-	DragBar.BorderSizePixel = 0
-	DragBar.Active = false
-	addCorner(DragBar, 2)
-
 	local ExtUpBtn = Instance.new("TextButton", ExtFrame)
 	ExtUpBtn.Size = UDim2.new(0, 36, 0, 36)
-	ExtUpBtn.Position = UDim2.new(0.5, -18, 0, 16)
+	ExtUpBtn.Position = UDim2.new(0.5, -18, 0, 10)
 	ExtUpBtn.BackgroundColor3 = Theme.Card
 	ExtUpBtn.Font = Enum.Font.GothamBold
 	ExtUpBtn.TextSize = 14
 	ExtUpBtn.TextColor3 = Theme.Accent
 	ExtUpBtn.Text = "▲"
-	addCorner(ExtUpBtn, 9)
-	addStroke(ExtUpBtn, 1, true)
+	addCorner(ExtUpBtn, 8)
+	addStroke(ExtUpBtn, 1, false, Theme.BorderSubtle, 0.35)
 	registerAccent(ExtUpBtn, "TextColor3")
-
-	local ExtDiv = Instance.new("Frame", ExtFrame)
-	ExtDiv.Size = UDim2.new(0, 28, 0, 1)
-	ExtDiv.Position = UDim2.new(0.5, -14, 0, 59)
-	ExtDiv.BackgroundColor3 = Theme.Divider
-	ExtDiv.BackgroundTransparency = 0.45
-	ExtDiv.BorderSizePixel = 0
-	ExtDiv.Active = false
 
 	local ExtDownBtn = Instance.new("TextButton", ExtFrame)
 	ExtDownBtn.Size = UDim2.new(0, 36, 0, 36)
@@ -2385,7 +1903,7 @@ do
 	ExtDownBtn.TextColor3 = Theme.Danger
 	ExtDownBtn.Text = "▼"
 	addCorner(ExtDownBtn, 8)
-	addStroke(ExtDownBtn, 1, true)
+	addStroke(ExtDownBtn, 1, false, Theme.BorderSubtle, 0.35)
 
 	ExtUpBtn.InputBegan:Connect(function(i)
 		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -2412,67 +1930,136 @@ do
 end
 
 -- ==========================================
--- TAB 1: MOVEMENT
+-- HÀM ÁP DỤNG TÍNH NĂNG (DÙNG CHUNG KHI BẬT & KHI KHÔI PHỤC SAVE)
 -- ==========================================
 local triggerOldFreecam
+local floatPart = nil
+
+local function applyFullbright(s)
+	if s then
+		Lighting.Brightness = 2
+		Lighting.ClockTime = 14
+		Lighting.FogEnd = 100000
+		Lighting.GlobalShadows = false
+		Lighting.Ambient = Color3.fromRGB(178, 178, 178)
+	else
+		Lighting.Brightness = OrigLighting.Brightness
+		Lighting.ClockTime = OrigLighting.ClockTime
+		Lighting.FogEnd = OrigLighting.FogEnd
+		Lighting.GlobalShadows = OrigLighting.GlobalShadows
+		Lighting.Ambient = OrigLighting.Ambient
+	end
+end
+
+local function applyFloat(s)
+	local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if s and hrp then
+		State.currentFloatHeight = hrp.Position.Y - 3.4
+	end
+	FloatExternalGui.Enabled = s
+	if not s and floatPart then
+		floatPart:Destroy()
+		floatPart = nil
+	end
+end
+
+local function applySpeed(s)
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.WalkSpeed = s and State.SpeedVal or 16
+	end
+end
+
+local function applyJump(s)
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.UseJumpPower = true
+		hum.JumpPower = s and State.JumpVal or 50
+	end
+end
+
+local function applyFov(s)
+	local cam = Workspace.CurrentCamera
+	if cam then
+		cam.FieldOfView = s and State.FovVal or 70
+	end
+end
+
+local function applyAllSavedToggles()
+	local restored = 0
+	for _, key in ipairs(TOGGLE_KEYS) do
+		if State[key] then
+			restored += 1
+		end
+	end
+	if State.speedActive then applySpeed(true) end
+	if State.jumpActive then applyJump(true) end
+	if State.fovActive then applyFov(true) end
+	if State.fullbrightEnabled then applyFullbright(true) end
+	if State.floatEnabled then applyFloat(true) end
+	if State.isFreecam and triggerOldFreecam then
+		task.defer(function()
+			pcall(function() triggerOldFreecam(true) end)
+		end)
+	end
+	Runtime.LoadedCount = restored
+	refreshStatusUI()
+	return restored
+end
+
+-- ==========================================
+-- TAB 1: MOVEMENT (CÓ LƯU CÔNG TẮC)
+-- ==========================================
 do
-	createSectionHeader(Container1, "DI CHUYỂN CHÍNH")
+	makeSectionHeader(Container1, "CHỈ SỐ & DI CHUYỂN")
 
-	createInputToggle(Container1, "Tốc Độ Nhân Vật", "Tự giữ WalkSpeed sau khi hồi sinh", State.SpeedVal, Theme.Accent, State.speedActive, function(n)
-		State.SpeedVal = n; writeSaveFile()
-	end, function(s)
-		State.speedActive = s
+	createInputToggle(Container1, "Tốc Độ Nhân Vật", "WalkSpeed tùy chỉnh (mặc định 16)", State.SpeedVal, Theme.Accent, function(n)
+		State.SpeedVal = n
+		SaveData.SpeedVal = n
 		writeSaveFile()
-		createNotification(s and ("Đã bật Tốc Độ: " .. State.SpeedVal) or "Đã tắt Tốc Độ", "info")
-	end, "speedActive")
+		if State.speedActive then applySpeed(true) end
+	end, function(s)
+		setToggleState("speedActive", s)
+		applySpeed(s)
+		createNotification(s and ("Đã bật Tốc Độ: " .. State.SpeedVal) or "Đã tắt Tốc Độ (16)", "info")
+	end, State.speedActive, "speedActive")
 
-	createInputToggle(Container1, "Độ Cao Nhảy (Jump)", "Điều chỉnh lực bật JumpPower", State.JumpVal, Theme.Accent2, State.jumpActive, function(n)
-		State.JumpVal = n; writeSaveFile()
-	end, function(s)
-		State.jumpActive = s
+	createInputToggle(Container1, "Độ Cao Nhảy (Jump)", "JumpPower tùy chỉnh (mặc định 50)", State.JumpVal, Theme.Accent2, function(n)
+		State.JumpVal = n
+		SaveData.JumpVal = n
 		writeSaveFile()
-		createNotification(s and ("Đã bật Jump Power: " .. State.JumpVal) or "Đã tắt Jump Power", "info")
-	end, "jumpActive")
+		if State.jumpActive then applyJump(true) end
+	end, function(s)
+		setToggleState("jumpActive", s)
+		applyJump(s)
+		createNotification(s and ("Đã bật Jump Power: " .. State.JumpVal) or "Đã tắt Jump Power (50)", "info")
+	end, State.jumpActive, "jumpActive")
 
-	createInputToggle(Container1, "Xuất Hồn (Freecam)", "WASD di chuyển • Q/E lên xuống", State.FreecamSpeedVal, Theme.Warning, State.isFreecam, function(n)
-		State.FreecamSpeedVal = n; writeSaveFile()
-	end, function(s)
-		State.isFreecam = s
+	createInputToggle(Container1, "Xuất Hồn (Freecam)", "Điều khiển tự do bằng WASD + Q/E", State.FreecamSpeedVal, Theme.Warning, function(n)
+		State.FreecamSpeedVal = n
+		SaveData.FreecamSpeedVal = n
 		writeSaveFile()
+	end, function(s)
+		setToggleState("isFreecam", s)
 		if triggerOldFreecam then triggerOldFreecam(s) end
 		createNotification(s and "Đã bật Freecam (WASD + Q/E)" or "Đã tắt Freecam", "info")
-	end, "isFreecam")
+	end, State.isFreecam, "isFreecam")
 
-	createInputToggle(Container1, "Chế Độ Bay (Float)", "Tạo sàn vô hình + nút ▲/▼ nổi", State.floatMoveSpeed, Theme.Accent, State.floatEnabled, function(n)
-		State.floatMoveSpeed = n; writeSaveFile()
-	end, function(s)
-		State.floatEnabled = s
-		local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-		if s and hrp then State.currentFloatHeight = hrp.Position.Y - 3.4 end
-		FloatExternalGui.Enabled = s
+	createInputToggle(Container1, "Chế Độ Bay (Float)", "Giữ nhân vật trên không kèm nút ▲/▼", State.floatMoveSpeed, Theme.Accent, function(n)
+		State.floatMoveSpeed = n
+		SaveData.FloatSpeedVal = n
 		writeSaveFile()
-	end, "floatEnabled")
+	end, function(s)
+		setToggleState("floatEnabled", s)
+		applyFloat(s)
+	end, State.floatEnabled, "floatEnabled")
 
-	createSectionHeader(Container1, "HỖ TRỢ VẬT LÝ")
+	makeSectionHeader(Container1, "VỊ TRÍ & VẬT LÝ")
 
-	createFeatureToggle(Container1, "Nhảy Vô Hạn (Infinite Jump)", "Nhấn Space liên tục trên không", function(s)
-		State.infJumpEnabled = s; writeSaveFile()
-	end, State.infJumpEnabled, "infJumpEnabled")
-
-	createFeatureToggle(Container1, "Tự Động Đứng Dậy", "Chống ngã, Ragdoll và ngồi ghế", function(s)
-		State.autoStandEnabled = s; writeSaveFile()
-	end, State.autoStandEnabled, "autoStandEnabled")
-
-	createFeatureToggle(Container1, "Đi Xuyên Tường (Noclip)", "Tắt va chạm các bộ phận cơ thể", function(s)
-		State.noclipEnabled = s; writeSaveFile()
-	end, State.noclipEnabled, "noclipEnabled")
-
-	createSectionHeader(Container1, "TỌA ĐỘ & DỊCH CHUYỂN")
-
-	local RewindCard = makeCard(Container1, 44)
+	local RewindCard = makeCard(Container1, 50)
 	local RewindLabel = Instance.new("TextLabel", RewindCard)
-	RewindLabel.Size = UDim2.new(0.42, 0, 1, 0)
-	RewindLabel.Position = UDim2.new(0, 12, 0, 0)
+	RewindLabel.Size = UDim2.new(1, -184, 0, 18)
+	RewindLabel.Position = UDim2.new(0, 12, 0, 8)
 	RewindLabel.BackgroundTransparency = 1
 	RewindLabel.Font = Enum.Font.GothamBold
 	RewindLabel.TextSize = 11
@@ -2480,31 +2067,51 @@ do
 	RewindLabel.TextXAlignment = Enum.TextXAlignment.Left
 	RewindLabel.Text = "Tua Ngược Vị Trí"
 
+	local RewindSub = Instance.new("TextLabel", RewindCard)
+	RewindSub.Size = UDim2.new(1, -184, 0, 14)
+	RewindSub.Position = UDim2.new(0, 12, 0, 27)
+	RewindSub.BackgroundTransparency = 1
+	RewindSub.Font = Enum.Font.Gotham
+	RewindSub.TextSize = 9.5
+	RewindSub.TextColor3 = Theme.Muted
+	RewindSub.TextXAlignment = Enum.TextXAlignment.Left
+	RewindSub.Text = State.SavedLocation and "Đã có tọa độ lưu sẵn" or "Lưu và dịch chuyển về điểm cũ"
+
 	local SavePosBtn = Instance.new("TextButton", RewindCard)
-	SavePosBtn.Size = UDim2.new(0, 82, 0, 26)
-	SavePosBtn.Position = UDim2.new(1, -172, 0.5, -13)
-	SavePosBtn.BackgroundColor3 = Color3.fromRGB(0, 115, 200)
+	SavePosBtn.Size = UDim2.new(0, 78, 0, 28)
+	SavePosBtn.Position = UDim2.new(1, -168, 0.5, -14)
+	SavePosBtn.BackgroundColor3 = Color3.fromRGB(12, 118, 206)
 	SavePosBtn.Font = Enum.Font.GothamBold
 	SavePosBtn.TextSize = 10
 	SavePosBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	SavePosBtn.Text = "LƯU VỊ TRÍ"
-	addCorner(SavePosBtn, 6)
-	addButtonFX(SavePosBtn, Color3.fromRGB(0, 140, 235), Color3.fromRGB(0, 115, 200), "Click")
+	SavePosBtn.Text = "Lưu vị trí"
+	addCorner(SavePosBtn, 7)
+	addButtonFX(SavePosBtn, Color3.fromRGB(22, 142, 236), Color3.fromRGB(12, 118, 206), "Click")
 
 	local TeleportBackBtn = Instance.new("TextButton", RewindCard)
-	TeleportBackBtn.Size = UDim2.new(0, 80, 0, 26)
-	TeleportBackBtn.Position = UDim2.new(1, -86, 0.5, -13)
-	TeleportBackBtn.BackgroundColor3 = Color3.fromRGB(115, 55, 205)
+	TeleportBackBtn.Size = UDim2.new(0, 78, 0, 28)
+	TeleportBackBtn.Position = UDim2.new(1, -86, 0.5, -14)
+	TeleportBackBtn.BackgroundColor3 = Color3.fromRGB(116, 62, 208)
 	TeleportBackBtn.Font = Enum.Font.GothamBold
 	TeleportBackBtn.TextSize = 10
 	TeleportBackBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	TeleportBackBtn.Text = "QUAY LẠI"
-	addCorner(TeleportBackBtn, 6)
-	addButtonFX(TeleportBackBtn, Color3.fromRGB(140, 75, 235), Color3.fromRGB(115, 55, 205), "Click")
+	TeleportBackBtn.Text = "Quay lại"
+	addCorner(TeleportBackBtn, 7)
+	addButtonFX(TeleportBackBtn, Color3.fromRGB(142, 84, 236), Color3.fromRGB(116, 62, 208), "Click")
 
 	SavePosBtn.Activated:Connect(function()
 		local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-		if hrp then State.SavedLocation = hrp.CFrame createNotification("Đã lưu tọa độ hiện tại!") end
+		if hrp then
+			State.SavedLocation = hrp.CFrame
+			SaveData.SavedPos = {
+				X = math.floor(hrp.Position.X * 100) / 100,
+				Y = math.floor(hrp.Position.Y * 100) / 100,
+				Z = math.floor(hrp.Position.Z * 100) / 100,
+			}
+			writeSaveFile()
+			RewindSub.Text = string.format("Đã lưu: %.0f, %.0f, %.0f", hrp.Position.X, hrp.Position.Y, hrp.Position.Z)
+			createNotification("Đã lưu tọa độ hiện tại!")
+		end
 	end)
 	TeleportBackBtn.Activated:Connect(function()
 		local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -2516,10 +2123,10 @@ do
 		end
 	end)
 
-	local CoordCard = makeCard(Container1, 42)
+	local CoordCard = makeCard(Container1, 46)
 	local CoordLbl = Instance.new("TextLabel", CoordCard)
-	CoordLbl.Size = UDim2.new(1, -110, 1, 0)
-	CoordLbl.Position = UDim2.new(0, 12, 0, 0)
+	CoordLbl.Size = UDim2.new(1, -118, 0, 18)
+	CoordLbl.Position = UDim2.new(0, 12, 0, 7)
 	CoordLbl.BackgroundTransparency = 1
 	CoordLbl.Font = Enum.Font.GothamBold
 	CoordLbl.TextSize = 11
@@ -2527,16 +2134,26 @@ do
 	CoordLbl.TextXAlignment = Enum.TextXAlignment.Left
 	CoordLbl.Text = "Sao Chép Tọa Độ XYZ"
 
+	local CoordSub = Instance.new("TextLabel", CoordCard)
+	CoordSub.Size = UDim2.new(1, -118, 0, 14)
+	CoordSub.Position = UDim2.new(0, 12, 0, 25)
+	CoordSub.BackgroundTransparency = 1
+	CoordSub.Font = Enum.Font.Gotham
+	CoordSub.TextSize = 9.5
+	CoordSub.TextColor3 = Theme.Muted
+	CoordSub.TextXAlignment = Enum.TextXAlignment.Left
+	CoordSub.Text = "Chép vị trí hiện tại vào clipboard"
+
 	local CopyCoordBtn = Instance.new("TextButton", CoordCard)
-	CopyCoordBtn.Size = UDim2.new(0, 92, 0, 26)
-	CopyCoordBtn.Position = UDim2.new(1, -100, 0.5, -13)
-	CopyCoordBtn.BackgroundColor3 = Color3.fromRGB(0, 155, 115)
+	CopyCoordBtn.Size = UDim2.new(0, 88, 0, 28)
+	CopyCoordBtn.Position = UDim2.new(1, -96, 0.5, -14)
+	CopyCoordBtn.BackgroundColor3 = Color3.fromRGB(14, 158, 114)
 	CopyCoordBtn.Font = Enum.Font.GothamBold
 	CopyCoordBtn.TextSize = 10
 	CopyCoordBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	CopyCoordBtn.Text = "📋 COPY XYZ"
-	addCorner(CopyCoordBtn, 6)
-	addButtonFX(CopyCoordBtn, Color3.fromRGB(0, 185, 135), Color3.fromRGB(0, 155, 115), "Success")
+	CopyCoordBtn.Text = "Copy XYZ"
+	addCorner(CopyCoordBtn, 7)
+	addButtonFX(CopyCoordBtn, Color3.fromRGB(20, 188, 136), Color3.fromRGB(14, 158, 114), "Success")
 	CopyCoordBtn.Activated:Connect(function()
 		local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 		if not hrp then createNotification("Không tìm thấy nhân vật!", "error") return end
@@ -2549,56 +2166,65 @@ do
 			createNotification("XYZ: " .. txt, "info")
 		end
 	end)
+
+	createFeatureToggle(Container1, "Nhảy Vô Hạn (Infinite Jump)", "Nhấn nhảy liên tục khi đang trên không", function(s)
+		setToggleState("infJumpEnabled", s)
+	end, State.infJumpEnabled, "infJumpEnabled")
+
+	createFeatureToggle(Container1, "Tự Động Đứng Dậy", "Chống ngã, ngồi hoặc ragdoll bất ngờ", function(s)
+		setToggleState("autoStandEnabled", s)
+	end, State.autoStandEnabled, "autoStandEnabled")
+
+	createFeatureToggle(Container1, "Đi Xuyên Tường (Noclip)", "Tắt va chạm các bộ phận nhân vật", function(s)
+		setToggleState("noclipEnabled", s)
+	end, State.noclipEnabled, "noclipEnabled")
 end
 
 -- ==========================================
--- TAB 2: VISUALS / TP
+-- TAB 2: VISUALS / TP (CÓ LƯU CÔNG TẮC)
 -- ==========================================
 do
-	createSectionHeader(Container2, "HIỂN THỊ & ĐỊNH VỊ (ESP)")
+	makeSectionHeader(Container2, "HIỂN THỊ & HỖ TRỢ")
 
-	createFeatureToggle(Container2, "Định Vị Sinh Vật / NPC", "Viền Highlight màu cam cho NPC", function(s)
-		State.espEnabled = s; writeSaveFile()
+	createFeatureToggle(Container2, "Hồi Sinh Tại Chỗ Chết", "Quay lại vị trí vừa mất máu khi respawn", function(s)
+		setToggleState("respawnEnabled", s)
+	end, State.respawnEnabled, "respawnEnabled")
+
+	createFeatureToggle(Container2, "Định Vị NPC / Sinh Vật (ESP)", "Hiển thị viền cam xung quanh NPC", function(s)
+		setToggleState("espEnabled", s)
 	end, State.espEnabled, "espEnabled")
 
-	createFeatureToggle(Container2, "Định Vị Người Chơi", "Viền Highlight xanh dương cho player", function(s)
-		State.playerEspEnabled = s; writeSaveFile()
+	createFeatureToggle(Container2, "Định Vị Người Chơi (ESP)", "Hiển thị viền xanh dương quanh người chơi", function(s)
+		setToggleState("playerEspEnabled", s)
 	end, State.playerEspEnabled, "playerEspEnabled")
 
-	createFeatureToggle(Container2, "Sáng Toàn Phần (Fullbright)", "Loại bỏ bóng tối và sương mù", function(s)
-		State.fullbrightEnabled = s
+	createFeatureToggle(Container2, "Sáng Toàn Phần (Fullbright)", "Loại bỏ bóng tối và sương mù bản đồ", function(s)
+		setToggleState("fullbrightEnabled", s)
 		applyFullbright(s)
-		writeSaveFile()
 		createNotification(s and "Đã bật Fullbright!" or "Đã khôi phục ánh sáng gốc.", "info")
 	end, State.fullbrightEnabled, "fullbrightEnabled")
 
-	createInputToggle(Container2, "Góc Nhìn Camera (FOV)", "Giới hạn mượt từ 30 đến 120", State.FovVal, Theme.Accent2, State.fovActive, function(n)
-		State.FovVal = math.clamp(n, 30, 120); writeSaveFile()
+	createInputToggle(Container2, "Góc Nhìn Camera (FOV)", "Giới hạn an toàn 30° – 120°", State.FovVal, Theme.Accent2, function(n)
+		State.FovVal = math.clamp(n, 30, 120)
+		SaveData.FovVal = State.FovVal
+		writeSaveFile()
+		if State.fovActive then applyFov(true) end
 	end, function(s)
-		State.fovActive = s
-		local cam = Workspace.CurrentCamera
-		if not s and cam then cam.FieldOfView = 70 end
-		writeSaveFile()
-	end, "fovActive")
+		setToggleState("fovActive", s)
+		applyFov(s)
+	end, State.fovActive, "fovActive")
 
-	createSectionHeader(Container2, "TIỆN ÍCH NHANH")
-
-	createFeatureToggle(Container2, "Hồi Sinh Tại Chỗ Chết", "Tự đưa bạn về điểm vừa chết", function(s)
-		State.respawnEnabled = s; writeSaveFile()
-	end, State.respawnEnabled, "respawnEnabled")
-
-	createFeatureToggle(Container2, "Chống Kick AFK (Anti-AFK)", "Ngăn hệ thống ngắt kết nối sau 20 phút", function(s)
-		State.antiAfkEnabled = s
-		writeSaveFile()
+	createFeatureToggle(Container2, "Chống Kick AFK (Anti-AFK)", "Ngăn hệ thống ngắt kết nối khi treo máy", function(s)
+		setToggleState("antiAfkEnabled", s)
 		createNotification(s and "Đã bật Anti-AFK!" or "Đã tắt Anti-AFK", "info")
 	end, State.antiAfkEnabled, "antiAfkEnabled")
 
-	createSectionHeader(Container2, "DỊCH CHUYỂN TỚI NGƯỜI CHƠI")
+	makeSectionHeader(Container2, "DỊCH CHUYỂN NGƯỜI CHƠI")
 
-	local TpCard = makeCard(Container2, 46)
+	local TpCard = makeCard(Container2, 48)
 	local TpInput = Instance.new("TextBox", TpCard)
-	TpInput.Size = UDim2.new(1, -110, 0, 28)
-	TpInput.Position = UDim2.new(0, 9, 0.5, -14)
+	TpInput.Size = UDim2.new(1, -112, 0, 30)
+	TpInput.Position = UDim2.new(0, 9, 0.5, -15)
 	TpInput.BackgroundColor3 = Theme.Input
 	TpInput.TextColor3 = Theme.Text
 	TpInput.PlaceholderColor3 = Theme.Muted
@@ -2607,19 +2233,19 @@ do
 	TpInput.TextSize = 11
 	TpInput.Text = ""
 	TpInput.ClearTextOnFocus = false
-	addCorner(TpInput, 6)
-	addStroke(TpInput, 1, false, Theme.Divider, 0.4)
+	addCorner(TpInput, 7)
+	addStroke(TpInput, 1, false, Theme.BorderSubtle, 0.4)
 
 	local TpGoBtn = Instance.new("TextButton", TpCard)
-	TpGoBtn.Size = UDim2.new(0, 88, 0, 28)
-	TpGoBtn.Position = UDim2.new(1, -96, 0.5, -14)
-	TpGoBtn.BackgroundColor3 = Color3.fromRGB(0, 145, 225)
+	TpGoBtn.Size = UDim2.new(0, 88, 0, 30)
+	TpGoBtn.Position = UDim2.new(1, -96, 0.5, -15)
+	TpGoBtn.BackgroundColor3 = Color3.fromRGB(10, 146, 224)
 	TpGoBtn.Font = Enum.Font.GothamBold
 	TpGoBtn.TextSize = 10
 	TpGoBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	TpGoBtn.Text = "TP NGAY"
-	addCorner(TpGoBtn, 6)
-	addButtonFX(TpGoBtn, Color3.fromRGB(0, 175, 250), Color3.fromRGB(0, 145, 225), "Click")
+	TpGoBtn.Text = "TP ngay"
+	addCorner(TpGoBtn, 7)
+	addButtonFX(TpGoBtn, Color3.fromRGB(24, 172, 250), Color3.fromRGB(10, 146, 224), "Click")
 
 	TpGoBtn.Activated:Connect(function()
 		local q = TpInput.Text:lower()
@@ -2643,89 +2269,60 @@ do
 end
 
 -- ==========================================
--- TAB 3: TRÌNH PHÁT NHẠC (CÓ EQUALIZER ĐỘNG)
+-- TAB 3: TRÌNH PHÁT NHẠC
 -- ==========================================
 do
-	local MusicStatusCard = makeCard(ContainerMusic, 50)
+	makeSectionHeader(ContainerMusic, "TRẠNG THÁI & ĐIỀU KHIỂN")
+
+	local MusicStatusCard = makeCard(ContainerMusic, 48)
+	local MusicBadge = Instance.new("TextLabel", MusicStatusCard)
+	MusicBadge.Size = UDim2.new(0, 30, 0, 30)
+	MusicBadge.Position = UDim2.new(0, 9, 0.5, -15)
+	MusicBadge.BackgroundColor3 = Theme.Accent
+	MusicBadge.BackgroundTransparency = 0.85
+	MusicBadge.Font = Enum.Font.GothamBlack
+	MusicBadge.TextSize = 14
+	MusicBadge.TextColor3 = Theme.Accent
+	MusicBadge.Text = "♪"
+	addCorner(MusicBadge, 8)
+	registerAccent(MusicBadge, "BackgroundColor3")
+	registerAccent(MusicBadge, "TextColor3")
+
 	local MusicStatusLabel = Instance.new("TextLabel", MusicStatusCard)
-	MusicStatusLabel.Size = UDim2.new(1, -68, 0, 18)
-	MusicStatusLabel.Position = UDim2.new(0, 12, 0, 8)
+	MusicStatusLabel.Size = UDim2.new(1, -56, 0, 18)
+	MusicStatusLabel.Position = UDim2.new(0, 46, 0, 7)
 	MusicStatusLabel.BackgroundTransparency = 1
 	MusicStatusLabel.Font = Enum.Font.GothamBold
 	MusicStatusLabel.TextSize = 11
-	MusicStatusLabel.TextColor3 = Theme.Accent
+	MusicStatusLabel.TextColor3 = Theme.Text
 	MusicStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 	MusicStatusLabel.TextTruncate = Enum.TextTruncate.AtEnd
-	MusicStatusLabel.Text = "Trạng thái: Chưa phát nhạc"
-	registerAccent(MusicStatusLabel, "TextColor3")
+	MusicStatusLabel.Text = "Chưa phát nhạc"
 
 	local MusicSubLabel = Instance.new("TextLabel", MusicStatusCard)
-	MusicSubLabel.Size = UDim2.new(1, -68, 0, 14)
-	MusicSubLabel.Position = UDim2.new(0, 12, 0, 27)
+	MusicSubLabel.Size = UDim2.new(1, -56, 0, 14)
+	MusicSubLabel.Position = UDim2.new(0, 46, 0, 26)
 	MusicSubLabel.BackgroundTransparency = 1
 	MusicSubLabel.Font = Enum.Font.Gotham
 	MusicSubLabel.TextSize = 9.5
 	MusicSubLabel.TextColor3 = Theme.Muted
 	MusicSubLabel.TextXAlignment = Enum.TextXAlignment.Left
-	MusicSubLabel.Text = (SaveData.MusicId ~= "" and ("ID đã lưu: " .. SaveData.MusicId) or "Dán ID âm thanh Roblox để phát")
+	MusicSubLabel.Text = SaveData.MusicId ~= "" and ("ID đã lưu: " .. SaveData.MusicId) or "Dán ID âm thanh Roblox bên dưới"
 
-	-- 5 cột Equalizer trang trí động
-	local EqFrame = Instance.new("Frame", MusicStatusCard)
-	EqFrame.Size = UDim2.new(0, 42, 0, 22)
-	EqFrame.Position = UDim2.new(1, -54, 0.5, -11)
-	EqFrame.BackgroundTransparency = 1
-	local eqBars = {}
-	for i = 1, 5 do
-		local bar = Instance.new("Frame", EqFrame)
-		bar.Size = UDim2.new(0, 5, 0, 6)
-		bar.AnchorPoint = Vector2.new(0, 1)
-		bar.Position = UDim2.new(0, (i - 1) * 9, 1, 0)
-		bar.BackgroundColor3 = Theme.Accent
-		bar.BorderSizePixel = 0
-		addCorner(bar, 2)
-		registerAccent(bar, "BackgroundColor3")
-		table.insert(eqBars, bar)
-	end
-	task.spawn(function()
-		local wasPlaying = false
-		while Runtime.isCurrent() do
-			local visible = (not Runtime.mainFrame) or Runtime.mainFrame.Visible
-			if MusicSound.IsPlaying and visible then
-				wasPlaying = true
-				for _, bar in ipairs(eqBars) do
-					if bar and bar.Parent then
-						TweenService:Create(bar, TweenInfo.new(0.18), {Size = UDim2.new(0, 5, 0, math.random(6, 22))}):Play()
-					end
-				end
-				task.wait(0.22)
-			else
-				if wasPlaying then
-					wasPlaying = false
-					for _, bar in ipairs(eqBars) do
-						if bar and bar.Parent then
-							TweenService:Create(bar, TweenInfo.new(0.16), {Size = UDim2.new(0, 5, 0, 4)}):Play()
-						end
-					end
-				end
-				task.wait(0.55)
-			end
-		end
-	end)
-
-	local MusicInputCard = makeCard(ContainerMusic, 66)
+	local MusicInputCard = makeCard(ContainerMusic, 72)
 	local MusicInputLbl = Instance.new("TextLabel", MusicInputCard)
-	MusicInputLbl.Size = UDim2.new(1, -18, 0, 16)
-	MusicInputLbl.Position = UDim2.new(0, 12, 0, 6)
+	MusicInputLbl.Size = UDim2.new(1, -20, 0, 16)
+	MusicInputLbl.Position = UDim2.new(0, 12, 0, 8)
 	MusicInputLbl.BackgroundTransparency = 1
-	MusicInputLbl.Font = Enum.Font.GothamMedium
+	MusicInputLbl.Font = Enum.Font.GothamBold
 	MusicInputLbl.TextSize = 10
-	MusicInputLbl.TextColor3 = Theme.Muted
+	MusicInputLbl.TextColor3 = Theme.SubText
 	MusicInputLbl.TextXAlignment = Enum.TextXAlignment.Left
 	MusicInputLbl.Text = "ID âm thanh Roblox (ví dụ: 1848354536)"
 
 	local MusicIdBox = Instance.new("TextBox", MusicInputCard)
-	MusicIdBox.Size = UDim2.new(1, -50, 0, 28)
-	MusicIdBox.Position = UDim2.new(0, 10, 0, 28)
+	MusicIdBox.Size = UDim2.new(1, -54, 0, 32)
+	MusicIdBox.Position = UDim2.new(0, 10, 0, 30)
 	MusicIdBox.BackgroundColor3 = Theme.Input
 	MusicIdBox.TextColor3 = Theme.Text
 	MusicIdBox.PlaceholderColor3 = Theme.Muted
@@ -2734,85 +2331,102 @@ do
 	MusicIdBox.TextSize = 11
 	MusicIdBox.Text = SaveData.MusicId or ""
 	MusicIdBox.ClearTextOnFocus = false
-	addCorner(MusicIdBox, 6)
-	addStroke(MusicIdBox, 1, false, Theme.Divider, 0.4)
+	addCorner(MusicIdBox, 8)
+	addStroke(MusicIdBox, 1, false, Theme.BorderSubtle, 0.4)
 
 	local ClearMusicBtn = Instance.new("TextButton", MusicInputCard)
-	ClearMusicBtn.Size = UDim2.new(0, 28, 0, 28)
-	ClearMusicBtn.Position = UDim2.new(1, -36, 0, 28)
+	ClearMusicBtn.Size = UDim2.new(0, 32, 0, 32)
+	ClearMusicBtn.Position = UDim2.new(1, -40, 0, 30)
 	ClearMusicBtn.BackgroundColor3 = Theme.Input
 	ClearMusicBtn.Font = Enum.Font.GothamBold
 	ClearMusicBtn.TextSize = 12
 	ClearMusicBtn.TextColor3 = Theme.Danger
 	ClearMusicBtn.Text = "✕"
-	addCorner(ClearMusicBtn, 6)
+	addCorner(ClearMusicBtn, 8)
+	addStroke(ClearMusicBtn, 1, false, Theme.BorderSubtle, 0.4)
 	addButtonFX(ClearMusicBtn, Theme.CardHover, Theme.Input, "Click")
 	ClearMusicBtn.Activated:Connect(function()
 		MusicIdBox.Text = ""
 		SaveData.MusicId = ""
-		MusicSubLabel.Text = "Dán ID âm thanh Roblox để phát"
+		MusicSubLabel.Text = "Đã xóa ID lưu"
 		writeSaveFile()
 	end)
 
-	local MusicCtrlCard = makeCard(ContainerMusic, 46)
+	local MusicCtrlCard = makeCard(ContainerMusic, 48)
 	local MusicPlayBtn = Instance.new("TextButton", MusicCtrlCard)
-	MusicPlayBtn.Size = UDim2.new(0.5, -13, 0, 28)
-	MusicPlayBtn.Position = UDim2.new(0, 9, 0.5, -14)
-	MusicPlayBtn.BackgroundColor3 = Color3.fromRGB(0, 175, 115)
+	MusicPlayBtn.Size = UDim2.new(0.5, -14, 0, 30)
+	MusicPlayBtn.Position = UDim2.new(0, 9, 0.5, -15)
+	MusicPlayBtn.BackgroundColor3 = Color3.fromRGB(16, 178, 120)
 	MusicPlayBtn.Font = Enum.Font.GothamBold
 	MusicPlayBtn.TextSize = 11
 	MusicPlayBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	MusicPlayBtn.Text = "▶ PHÁT NHẠC"
-	addCorner(MusicPlayBtn, 6)
-	addButtonFX(MusicPlayBtn, Color3.fromRGB(0, 205, 135), Color3.fromRGB(0, 175, 115), "Success")
+	MusicPlayBtn.Text = "▶  Phát nhạc"
+	addCorner(MusicPlayBtn, 8)
+	addButtonFX(MusicPlayBtn, Color3.fromRGB(24, 206, 140), Color3.fromRGB(16, 178, 120), "Success")
 
 	local MusicStopBtn = Instance.new("TextButton", MusicCtrlCard)
-	MusicStopBtn.Size = UDim2.new(0.5, -13, 0, 28)
-	MusicStopBtn.Position = UDim2.new(0.5, 4, 0.5, -14)
-	MusicStopBtn.BackgroundColor3 = Color3.fromRGB(190, 50, 62)
+	MusicStopBtn.Size = UDim2.new(0.5, -14, 0, 30)
+	MusicStopBtn.Position = UDim2.new(0.5, 5, 0.5, -15)
+	MusicStopBtn.BackgroundColor3 = Color3.fromRGB(190, 50, 64)
 	MusicStopBtn.Font = Enum.Font.GothamBold
 	MusicStopBtn.TextSize = 11
 	MusicStopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	MusicStopBtn.Text = "⏹ TẮT NHẠC"
-	addCorner(MusicStopBtn, 6)
-	addButtonFX(MusicStopBtn, Color3.fromRGB(225, 65, 78), Color3.fromRGB(190, 50, 62), "Click")
+	MusicStopBtn.Text = "■  Dừng nhạc"
+	addCorner(MusicStopBtn, 8)
+	addButtonFX(MusicStopBtn, Color3.fromRGB(224, 68, 82), Color3.fromRGB(190, 50, 64), "Click")
 
-	local VolCard = makeCard(ContainerMusic, 46)
+	local VolCard = makeCard(ContainerMusic, 60)
 	local VolText = Instance.new("TextLabel", VolCard)
-	VolText.Size = UDim2.new(1, -110, 1, 0)
-	VolText.Position = UDim2.new(0, 12, 0, 0)
+	VolText.Size = UDim2.new(1, -110, 0, 18)
+	VolText.Position = UDim2.new(0, 12, 0, 10)
 	VolText.BackgroundTransparency = 1
 	VolText.Font = Enum.Font.GothamBold
 	VolText.TextSize = 11
 	VolText.TextColor3 = Theme.Text
 	VolText.TextXAlignment = Enum.TextXAlignment.Left
-	VolText.Text = "🔊 Âm lượng: " .. math.floor(MusicSound.Volume * 100 + 0.5) .. "%"
+	VolText.Text = "Âm lượng: " .. math.floor(MusicSound.Volume * 100 + 0.5) .. "%"
+
+	local VolBarBg = Instance.new("Frame", VolCard)
+	VolBarBg.Size = UDim2.new(1, -118, 0, 6)
+	VolBarBg.Position = UDim2.new(0, 12, 0, 38)
+	VolBarBg.BackgroundColor3 = Theme.Input
+	VolBarBg.BorderSizePixel = 0
+	addCorner(VolBarBg, 3)
+
+	local VolBarFill = Instance.new("Frame", VolBarBg)
+	VolBarFill.Size = UDim2.new(math.clamp(MusicSound.Volume / 2, 0, 1), 0, 1, 0)
+	VolBarFill.BackgroundColor3 = Theme.Accent
+	VolBarFill.BorderSizePixel = 0
+	addCorner(VolBarFill, 3)
+	registerAccent(VolBarFill, "BackgroundColor3")
 
 	local VolMinusBtn = Instance.new("TextButton", VolCard)
-	VolMinusBtn.Size = UDim2.new(0, 38, 0, 26)
-	VolMinusBtn.Position = UDim2.new(1, -90, 0.5, -13)
+	VolMinusBtn.Size = UDim2.new(0, 38, 0, 30)
+	VolMinusBtn.Position = UDim2.new(1, -90, 0.5, -15)
 	VolMinusBtn.BackgroundColor3 = Theme.Input
 	VolMinusBtn.Font = Enum.Font.GothamBlack
 	VolMinusBtn.TextSize = 16
 	VolMinusBtn.TextColor3 = Theme.Danger
 	VolMinusBtn.Text = "−"
-	addCorner(VolMinusBtn, 6)
+	addCorner(VolMinusBtn, 8)
+	addStroke(VolMinusBtn, 1, false, Theme.BorderSubtle, 0.4)
 	addButtonFX(VolMinusBtn, Theme.CardHover, Theme.Input, "Click")
 
 	local VolPlusBtn = Instance.new("TextButton", VolCard)
-	VolPlusBtn.Size = UDim2.new(0, 38, 0, 26)
-	VolPlusBtn.Position = UDim2.new(1, -46, 0.5, -13)
+	VolPlusBtn.Size = UDim2.new(0, 38, 0, 30)
+	VolPlusBtn.Position = UDim2.new(1, -47, 0.5, -15)
 	VolPlusBtn.BackgroundColor3 = Theme.Input
 	VolPlusBtn.Font = Enum.Font.GothamBlack
 	VolPlusBtn.TextSize = 16
 	VolPlusBtn.TextColor3 = Theme.Accent
 	VolPlusBtn.Text = "+"
-	addCorner(VolPlusBtn, 6)
+	addCorner(VolPlusBtn, 8)
+	addStroke(VolPlusBtn, 1, false, Theme.BorderSubtle, 0.4)
 	addButtonFX(VolPlusBtn, Theme.CardHover, Theme.Input, "Click")
-	registerAccent(VolPlusBtn, "TextColor3")
 
 	local function updateVolumeUI()
-		VolText.Text = "🔊 Âm lượng: " .. math.floor(MusicSound.Volume * 100 + 0.5) .. "%"
+		VolText.Text = "Âm lượng: " .. math.floor(MusicSound.Volume * 100 + 0.5) .. "%"
+		TweenService:Create(VolBarFill, TweenInfo.new(0.14), {Size = UDim2.new(math.clamp(MusicSound.Volume / 2, 0, 1), 0, 1, 0)}):Play()
 		SaveData.MusicVolume = MusicSound.Volume
 		writeSaveFile()
 	end
@@ -2829,14 +2443,14 @@ do
 		local raw = string.gsub(MusicIdBox.Text or "", "%s+", "")
 		local id = string.match(raw, "%d+")
 		if not id then
-			MusicStatusLabel.Text = "Trạng thái: ID nhạc không hợp lệ!"
+			MusicStatusLabel.Text = "ID nhạc không hợp lệ"
 			createNotification("Vui lòng nhập ID nhạc hợp lệ!", "error")
 			return
 		end
 		SaveData.MusicId = id
-		MusicSubLabel.Text = "ID đã lưu: " .. id
 		writeSaveFile()
 		MusicStatusLabel.Text = "Đang tải ID: " .. id .. "..."
+		MusicSubLabel.Text = "Đợi Roblox nạp dữ liệu âm thanh"
 		pcall(function()
 			MusicSound:Stop()
 			MusicSound.SoundId = "rbxassetid://" .. id
@@ -2847,8 +2461,10 @@ do
 			if not MusicStatusLabel or not MusicStatusLabel.Parent then return end
 			if MusicSound.SoundId == "rbxassetid://" .. id and not MusicSound.IsLoaded then
 				MusicStatusLabel.Text = "Không tải được ID: " .. id
+				MusicSubLabel.Text = "Âm thanh bị chặn quyền hoặc sai ID"
 			elseif MusicSound.SoundId == "rbxassetid://" .. id and MusicSound.IsPlaying then
 				MusicStatusLabel.Text = "Đang phát: " .. id
+				MusicSubLabel.Text = MusicSound.Looped and "Chế độ lặp đang bật" or "Phát một lần"
 			end
 		end)
 		createNotification("Đang phát nhạc ID: " .. id)
@@ -2858,11 +2474,12 @@ do
 	MusicIdBox.FocusLost:Connect(function(enterPressed) if enterPressed then playMusicFromInput() end end)
 	MusicStopBtn.Activated:Connect(function()
 		pcall(function() MusicSound:Stop() end)
-		MusicStatusLabel.Text = "Trạng thái: Đã tắt nhạc"
+		MusicStatusLabel.Text = "Đã dừng nhạc"
+		MusicSubLabel.Text = SaveData.MusicId ~= "" and ("ID đã lưu: " .. SaveData.MusicId) or "Sẵn sàng phát"
 		createNotification("Đã tắt nhạc.", "info")
 	end)
 
-	createFeatureToggle(ContainerMusic, "Lặp Lại Bài Hát (Loop)", "Tự động phát lại khi hết bài", function(s)
+	createFeatureToggle(ContainerMusic, "Lặp Lại Bài Hát (Loop)", "Tự động phát lại khi kết thúc", function(s)
 		MusicSound.Looped = s
 		SaveData.MusicLooped = s
 		writeSaveFile()
@@ -2870,203 +2487,191 @@ do
 end
 
 -- ==========================================
--- TAB 5: SETTINGS (LƯU TIẾN TRÌNH ĐẦY ĐỦ + 6 THEME)
+-- TAB 5: SETTINGS (LƯU TIẾN TRÌNH + CÔNG TẮC, 6 THEME, TIỆN ÍCH)
 -- ==========================================
-local floatPart = nil
 do
-	createSectionHeader(ContainerSettings, "LƯU TRỮ & TỰ ĐỘNG KHÔI PHỤC")
+	makeSectionHeader(ContainerSettings, "LƯU TRỮ & TIẾN TRÌNH")
 
-	local SaveStatusCard = makeCard(ContainerSettings, 48)
-	local SaveStatusTitle = Instance.new("TextLabel", SaveStatusCard)
-	SaveStatusTitle.Size = UDim2.new(1, -138, 0, 18)
-	SaveStatusTitle.Position = UDim2.new(0, 12, 0, 7)
-	SaveStatusTitle.BackgroundTransparency = 1
-	SaveStatusTitle.Font = Enum.Font.GothamBold
-	SaveStatusTitle.TextSize = 11
-	SaveStatusTitle.TextColor3 = Theme.Accent
-	SaveStatusTitle.TextXAlignment = Enum.TextXAlignment.Left
-	registerAccent(SaveStatusTitle, "TextColor3")
-
-	local SaveStatusSub = Instance.new("TextLabel", SaveStatusCard)
-	SaveStatusSub.Size = UDim2.new(1, -138, 0, 14)
-	SaveStatusSub.Position = UDim2.new(0, 12, 0, 26)
-	SaveStatusSub.BackgroundTransparency = 1
-	SaveStatusSub.Font = Enum.Font.Gotham
-	SaveStatusSub.TextSize = 9.5
-	SaveStatusSub.TextColor3 = Theme.Muted
-	SaveStatusSub.TextXAlignment = Enum.TextXAlignment.Left
-
-	local SaveNowBtn = Instance.new("TextButton", SaveStatusCard)
-	SaveNowBtn.Size = UDim2.new(0, 62, 0, 26)
-	SaveNowBtn.Position = UDim2.new(1, -130, 0.5, -13)
-	SaveNowBtn.BackgroundColor3 = Color3.fromRGB(0, 145, 115)
-	SaveNowBtn.Font = Enum.Font.GothamBold
-	SaveNowBtn.TextSize = 9.5
-	SaveNowBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	SaveNowBtn.Text = "Lưu ngay"
-	addCorner(SaveNowBtn, 6)
-	addButtonFX(SaveNowBtn, Color3.fromRGB(0, 175, 138), Color3.fromRGB(0, 145, 115), "Success")
-
-	local ClearSaveBtn = Instance.new("TextButton", SaveStatusCard)
-	ClearSaveBtn.Size = UDim2.new(0, 56, 0, 26)
-	ClearSaveBtn.Position = UDim2.new(1, -64, 0.5, -13)
-	ClearSaveBtn.BackgroundColor3 = Theme.Input
-	ClearSaveBtn.Font = Enum.Font.GothamBold
-	ClearSaveBtn.TextSize = 9.5
-	ClearSaveBtn.TextColor3 = Theme.Danger
-	ClearSaveBtn.Text = "Xóa lưu"
-	addCorner(ClearSaveBtn, 6)
-	addButtonFX(ClearSaveBtn, Theme.CardHover, Theme.Input, "Click")
-
-	updateSaveUI = function()
-		if not SaveStatusTitle or not SaveStatusTitle.Parent then return end
-		local count = countActiveFeatures()
-		if not SaveData.SaveEnabled then
-			SaveStatusTitle.Text = "Tự động lưu: ĐANG TẮT"
-			SaveStatusSub.Text = "Bật công tắc bên dưới để nhớ trạng thái"
-		elseif FileIO.lastStatus == "file_ok" or FileIO.lastStatus == "file_loaded" then
-			SaveStatusTitle.Text = "Tự động lưu: ĐÃ GHI FILE"
-			SaveStatusSub.Text = count .. " công tắc • " .. SAVE_FILE
-		elseif FileIO.lastStatus == "file_err" then
-			SaveStatusTitle.Text = "Lưu tạm bộ nhớ (lỗi ghi file)"
-			SaveStatusSub.Text = count .. " công tắc • Giữ trong phiên hiện tại"
-		elseif FileIO.lastStatus == "mem_ok" or FileIO.lastStatus == "mem_loaded" then
-			SaveStatusTitle.Text = "Lưu tạm bộ nhớ (getgenv)"
-			SaveStatusSub.Text = count .. " công tắc • Executor không có writefile"
-		elseif not canFileIO and not FileIO.env then
-			SaveStatusTitle.Text = "Không hỗ trợ lưu file"
-			SaveStatusSub.Text = "Executor thiếu writefile/readfile"
-		else
-			SaveStatusTitle.Text = "Tự động lưu: ĐANG BẬT"
-			SaveStatusSub.Text = count .. " công tắc đang bật • " .. SAVE_FILE
-		end
-	end
-	updateSaveUI()
-
-	local _, saveSwitch = createFeatureToggle(ContainerSettings, "Lưu Cài Đặt & Tất Cả Công Tắc", "Ghi nhớ trạng thái bật/tắt khi thoát ra vào lại", function(s)
+	createFeatureToggle(ContainerSettings, "Lưu Cài Đặt & Công Tắc", "Tự lưu toàn bộ nút bật/tắt, số liệu và giao diện", function(s)
 		SaveData.SaveEnabled = s
+		refreshStatusUI()
 		if s then
-			local ok = writeSaveFile()
-			if ok then
-				local mode = (FileIO.lastStatus == "file_ok") and "vào file JSON" or "vào bộ nhớ tạm"
-				createNotification("Đã lưu " .. countActiveFeatures() .. " công tắc " .. mode .. "!")
+			if canFileIO then
+				local ok = writeSaveFile(true)
+				if ok then
+					createNotification("Đã lưu " .. countActiveToggles() .. "/" .. #TOGGLE_KEYS .. " công tắc & cài đặt!")
+				else
+					createNotification("Không ghi được file lưu!", "error")
+				end
 			else
 				createNotification("Executor không hỗ trợ lưu file!", "error")
 			end
 		else
 			deleteSaveFile()
-			updateSaveUI()
-			createNotification("Đã tắt lưu & xóa tiến trình cũ.", "info")
+			createNotification("Đã tắt lưu & xóa dữ liệu cũ.", "info")
 		end
-	end, SaveData.SaveEnabled)
+	end, SaveData.SaveEnabled, "__saveEnabled")
 
-	SaveNowBtn.Activated:Connect(function()
-		if not canFileIO and not FileIO.env then
+	local SaveInfoCard = makeCard(ContainerSettings, 48)
+	local SaveInfoTitle = Instance.new("TextLabel", SaveInfoCard)
+	SaveInfoTitle.Size = UDim2.new(1, -184, 0, 18)
+	SaveInfoTitle.Position = UDim2.new(0, 12, 0, 7)
+	SaveInfoTitle.BackgroundTransparency = 1
+	SaveInfoTitle.Font = Enum.Font.GothamBold
+	SaveInfoTitle.TextSize = 10.5
+	SaveInfoTitle.TextColor3 = Theme.Text
+	SaveInfoTitle.TextXAlignment = Enum.TextXAlignment.Left
+	SaveInfoTitle.Text = "Đồng bộ ngay: " .. countActiveToggles() .. "/" .. #TOGGLE_KEYS .. " bật"
+
+	local SaveInfoSub = Instance.new("TextLabel", SaveInfoCard)
+	SaveInfoSub.Size = UDim2.new(1, -184, 0, 14)
+	SaveInfoSub.Position = UDim2.new(0, 12, 0, 26)
+	SaveInfoSub.BackgroundTransparency = 1
+	SaveInfoSub.Font = Enum.Font.Gotham
+	SaveInfoSub.TextSize = 9.5
+	SaveInfoSub.TextColor3 = Theme.Muted
+	SaveInfoSub.TextXAlignment = Enum.TextXAlignment.Left
+	SaveInfoSub.Text = SAVE_FILE
+
+	table.insert(StatusCallbacks, function()
+		if SaveInfoTitle and SaveInfoTitle.Parent then
+			SaveInfoTitle.Text = "Đồng bộ ngay: " .. countActiveToggles() .. "/" .. #TOGGLE_KEYS .. " bật"
+		end
+	end)
+
+	local ForceSaveBtn = Instance.new("TextButton", SaveInfoCard)
+	ForceSaveBtn.Size = UDim2.new(0, 78, 0, 28)
+	ForceSaveBtn.Position = UDim2.new(1, -168, 0.5, -14)
+	ForceSaveBtn.BackgroundColor3 = Color3.fromRGB(14, 158, 114)
+	ForceSaveBtn.Font = Enum.Font.GothamBold
+	ForceSaveBtn.TextSize = 10
+	ForceSaveBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	ForceSaveBtn.Text = "Lưu ngay"
+	addCorner(ForceSaveBtn, 7)
+	addButtonFX(ForceSaveBtn, Color3.fromRGB(22, 188, 138), Color3.fromRGB(14, 158, 114), "Success")
+	ForceSaveBtn.Activated:Connect(function()
+		if not canFileIO then
 			createNotification("Executor không hỗ trợ writefile!", "error")
 			return
 		end
 		if not SaveData.SaveEnabled then
 			SaveData.SaveEnabled = true
-			saveSwitch.SetState(true)
+			if SwitchControllers["__saveEnabled"] then
+				SwitchControllers["__saveEnabled"].SetState(true, false, false)
+			end
+			refreshStatusUI()
 		end
-		if writeSaveFile() then
-			local mode = (FileIO.lastStatus == "file_ok") and SAVE_FILE or "bộ nhớ tạm"
-			createNotification("Đã lưu " .. countActiveFeatures() .. " công tắc (" .. mode .. ")!")
-		else
-			createNotification("Không ghi được file trên executor này!", "error")
-		end
+		writeSaveFile(true)
+		createNotification("Đã lưu thủ công " .. countActiveToggles() .. " công tắc đang bật!")
 	end)
 
-	ClearSaveBtn.Activated:Connect(function()
-		SaveData.SaveEnabled = false
-		saveSwitch.SetState(false)
-		deleteSaveFile()
-		updateSaveUI()
-		createNotification("Đã xóa tiến trình lưu.", "info")
+	local ResetTogglesBtn = Instance.new("TextButton", SaveInfoCard)
+	ResetTogglesBtn.Size = UDim2.new(0, 78, 0, 28)
+	ResetTogglesBtn.Position = UDim2.new(1, -86, 0.5, -14)
+	ResetTogglesBtn.BackgroundColor3 = Theme.Input
+	ResetTogglesBtn.Font = Enum.Font.GothamBold
+	ResetTogglesBtn.TextSize = 10
+	ResetTogglesBtn.TextColor3 = Theme.Warning
+	ResetTogglesBtn.Text = "Tắt hết"
+	addCorner(ResetTogglesBtn, 7)
+	addStroke(ResetTogglesBtn, 1, false, Theme.BorderSubtle, 0.4)
+	addButtonFX(ResetTogglesBtn, Theme.CardHover, Theme.Input, "Click")
+	ResetTogglesBtn.Activated:Connect(function()
+		for _, key in ipairs(TOGGLE_KEYS) do
+			if SwitchControllers[key] then
+				SwitchControllers[key].SetState(false, true, false)
+			else
+				setToggleState(key, false)
+			end
+		end
+		createNotification("Đã tắt toàn bộ công tắc tính năng.", "info")
 	end)
 
-	createSectionHeader(ContainerSettings, "GIAO DIỆN & ÂM THANH")
+	makeSectionHeader(ContainerSettings, "GIAO DIỆN & ÂM THANH")
 
-	createFeatureToggle(ContainerSettings, "Âm Thanh Khi Bấm (UI Sound)", "Phát hiệu ứng click và chuyển tab", function(s)
-		SoundEnabled = s; SaveData.SoundEnabled = s; writeSaveFile()
-	end, SoundEnabled)
+	createFeatureToggle(ContainerSettings, "Âm Thanh Khi Bấm", "Phát tiếng click, bật/tắt và thông báo", function(s)
+		Runtime.SoundEnabled = s
+		SaveData.SoundEnabled = s
+		writeSaveFile()
+	end, Runtime.SoundEnabled)
 
 	local ThemeCard
-	createFeatureToggle(ContainerSettings, "Viền Cầu Vồng Tự Động (RGB)", "Tắt để chọn màu chủ đạo cố định", function(s)
-		RGBEnabled = s; SaveData.RGBEnabled = s; writeSaveFile()
+	createFeatureToggle(ContainerSettings, "Viền Cầu Vồng (RGB)", "Tắt để chọn 1 trong 6 bộ màu cố định", function(s)
+		Runtime.RGBEnabled = s
+		SaveData.RGBEnabled = s
+		writeSaveFile()
 		if ThemeCard then ThemeCard.Visible = not s end
 		if not s then applyThemeAccent(Theme.Accent, Theme.Accent2) end
-	end, RGBEnabled)
+	end, Runtime.RGBEnabled)
 
 	ThemeCard = makeCard(ContainerSettings, 90)
-	ThemeCard.Visible = not RGBEnabled
+	ThemeCard.Visible = not Runtime.RGBEnabled
 
 	local ThemeLbl = Instance.new("TextLabel", ThemeCard)
 	ThemeLbl.Size = UDim2.new(1, -20, 0, 18)
-	ThemeLbl.Position = UDim2.new(0, 12, 0, 6)
+	ThemeLbl.Position = UDim2.new(0, 12, 0, 7)
 	ThemeLbl.BackgroundTransparency = 1
 	ThemeLbl.Font = Enum.Font.GothamBold
 	ThemeLbl.TextSize = 10
-	ThemeLbl.TextColor3 = Theme.Muted
+	ThemeLbl.TextColor3 = Theme.SubText
 	ThemeLbl.TextXAlignment = Enum.TextXAlignment.Left
-	ThemeLbl.Text = "Bảng Màu Chủ Đạo (6 Theme)"
+	ThemeLbl.Text = "Màu chủ đạo Obsidian Glass (6 bộ màu)"
 
-	local ThemeGrid = Instance.new("Frame", ThemeCard)
-	ThemeGrid.Size = UDim2.new(1, -20, 0, 56)
-	ThemeGrid.Position = UDim2.new(0, 10, 0, 26)
-	ThemeGrid.BackgroundTransparency = 1
+	local ThemeGridHolder = Instance.new("Frame", ThemeCard)
+	ThemeGridHolder.Size = UDim2.new(1, -20, 0, 56)
+	ThemeGridHolder.Position = UDim2.new(0, 10, 0, 26)
+	ThemeGridHolder.BackgroundTransparency = 1
 
-	local GridLayout = Instance.new("UIGridLayout", ThemeGrid)
-	GridLayout.CellSize = UDim2.new(0.333, -5, 0, 24)
-	GridLayout.CellPadding = UDim2.new(0, 6, 0, 6)
+	local ThemeGrid = Instance.new("UIGridLayout", ThemeGridHolder)
+	ThemeGrid.CellSize = UDim2.new(0.333, -4, 0, 25)
+	ThemeGrid.CellPadding = UDim2.new(0, 6, 0, 6)
 
 	for _, t in ipairs(PresetThemes) do
-		local tb = Instance.new("TextButton", ThemeGrid)
+		local tb = Instance.new("TextButton", ThemeGridHolder)
 		tb.BackgroundColor3 = t.C1
 		tb.Text = t.Name
-		tb.Font = Enum.Font.GothamBlack
+		tb.Font = Enum.Font.GothamBold
 		tb.TextSize = 10
-		tb.TextColor3 = Color3.fromRGB(12, 16, 24)
-		addCorner(tb, 6)
-		local selStroke = addStroke(tb, 2, false, Color3.fromRGB(255, 255, 255), 0.85)
-		ThemeButtons[t.Name] = selStroke
+		tb.TextColor3 = Color3.fromRGB(10, 14, 22)
+		addCorner(tb, 7)
+		addGradient(tb, t.C1, t.C2, 15)
 		addButtonFX(tb, nil, nil, "Click")
 		tb.Activated:Connect(function()
 			applyThemeAccent(t.C1, t.C2, t.Name)
 			createNotification("Đã đổi màu chủ đạo: " .. t.Name, "info")
 		end)
 	end
-	updateThemeButtonHighlights()
 
-	createSectionHeader(ContainerSettings, "HỆ THỐNG")
+	makeSectionHeader(ContainerSettings, "TIỆN ÍCH NHANH")
 
-	local UtilCard = makeCard(ContainerSettings, 44)
+	local UtilCard = makeCard(ContainerSettings, 48)
 	local ResetCharBtn = Instance.new("TextButton", UtilCard)
-	ResetCharBtn.Size = UDim2.new(0.33, -6, 0, 28)
-	ResetCharBtn.Position = UDim2.new(0, 6, 0.5, -14)
-	ResetCharBtn.BackgroundColor3 = Color3.fromRGB(195, 130, 0)
+	ResetCharBtn.Size = UDim2.new(0.333, -8, 0, 30)
+	ResetCharBtn.Position = UDim2.new(0, 8, 0.5, -15)
+	ResetCharBtn.BackgroundColor3 = Color3.fromRGB(192, 132, 12)
 	ResetCharBtn.Font = Enum.Font.GothamBold
 	ResetCharBtn.TextSize = 10
 	ResetCharBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	ResetCharBtn.Text = "🔄 Reset"
-	addCorner(ResetCharBtn, 6)
-	addButtonFX(ResetCharBtn, Color3.fromRGB(220, 150, 0), Color3.fromRGB(195, 130, 0), "Click")
+	ResetCharBtn.Text = "Reset NV"
+	addCorner(ResetCharBtn, 7)
+	addButtonFX(ResetCharBtn, Color3.fromRGB(222, 156, 20), Color3.fromRGB(192, 132, 12), "Click")
 	ResetCharBtn.Activated:Connect(function()
 		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 		if hum then hum.Health = 0 end
 	end)
 
 	local RejoinBtn = Instance.new("TextButton", UtilCard)
-	RejoinBtn.Size = UDim2.new(0.33, -6, 0, 28)
-	RejoinBtn.Position = UDim2.new(0.33, 3, 0.5, -14)
-	RejoinBtn.BackgroundColor3 = Color3.fromRGB(0, 135, 215)
+	RejoinBtn.Size = UDim2.new(0.333, -8, 0, 30)
+	RejoinBtn.Position = UDim2.new(0.333, 4, 0.5, -15)
+	RejoinBtn.BackgroundColor3 = Color3.fromRGB(12, 134, 218)
 	RejoinBtn.Font = Enum.Font.GothamBold
 	RejoinBtn.TextSize = 10
 	RejoinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	RejoinBtn.Text = "🔁 Rejoin"
-	addCorner(RejoinBtn, 6)
-	addButtonFX(RejoinBtn, Color3.fromRGB(0, 160, 245), Color3.fromRGB(0, 135, 215), "Notify")
+	RejoinBtn.Text = "Rejoin"
+	addCorner(RejoinBtn, 7)
+	addButtonFX(RejoinBtn, Color3.fromRGB(24, 162, 248), Color3.fromRGB(12, 134, 218), "Notify")
 	RejoinBtn.Activated:Connect(function()
+		writeSaveFile()
 		createNotification("Đang kết nối lại server...", "info")
 		pcall(function()
 			TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
@@ -3074,158 +2679,82 @@ do
 	end)
 
 	local CenterWinBtn = Instance.new("TextButton", UtilCard)
-	CenterWinBtn.Size = UDim2.new(0.34, -8, 0, 28)
-	CenterWinBtn.Position = UDim2.new(0.66, 2, 0.5, -14)
-	CenterWinBtn.BackgroundColor3 = Color3.fromRGB(95, 65, 200)
+	CenterWinBtn.Size = UDim2.new(0.334, -10, 0, 30)
+	CenterWinBtn.Position = UDim2.new(0.666, 2, 0.5, -15)
+	CenterWinBtn.BackgroundColor3 = Color3.fromRGB(102, 68, 208)
 	CenterWinBtn.Font = Enum.Font.GothamBold
 	CenterWinBtn.TextSize = 10
 	CenterWinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	CenterWinBtn.Text = "⌖ Căn giữa"
-	addCorner(CenterWinBtn, 6)
-	addButtonFX(CenterWinBtn, Color3.fromRGB(120, 85, 230), Color3.fromRGB(95, 65, 200), "Click")
+	CenterWinBtn.Text = "Căn giữa"
+	addCorner(CenterWinBtn, 7)
+	addButtonFX(CenterWinBtn, Color3.fromRGB(128, 92, 236), Color3.fromRGB(102, 68, 208), "Click")
 	CenterWinBtn.Activated:Connect(function()
-		MainFrame.Size = UDim2.new(0, 520, 0, 336)
-		MainFrame.Position = UDim2.new(0.5, -260, 0.5, -168)
+		MainFrame.Size = UDim2.new(0, 540, 0, 350)
+		MainFrame.Position = UDim2.new(0.5, -270, 0.5, -175)
 		SaveData.WinW, SaveData.WinH, SaveData.WinX, SaveData.WinY = nil, nil, nil, nil
 		writeSaveFile()
 		createNotification("Đã đặt lại vị trí & kích thước HUB.", "info")
 	end)
 
-	local DestroyCard = makeCard(ContainerSettings, 44)
+	local DestroyCard = makeCard(ContainerSettings, 48)
 	local DestroyBtn = Instance.new("TextButton", DestroyCard)
-	DestroyBtn.Size = UDim2.new(1, -16, 0, 28)
-	DestroyBtn.Position = UDim2.new(0, 8, 0.5, -14)
-	DestroyBtn.BackgroundColor3 = Color3.fromRGB(185, 45, 58)
+	DestroyBtn.Size = UDim2.new(1, -16, 0, 30)
+	DestroyBtn.Position = UDim2.new(0, 8, 0.5, -15)
+	DestroyBtn.BackgroundColor3 = Color3.fromRGB(186, 46, 62)
 	DestroyBtn.Font = Enum.Font.GothamBold
 	DestroyBtn.TextSize = 11
 	DestroyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	DestroyBtn.Text = "✖ ĐÓNG HOÀN TOÀN MINHDUC HUB"
-	addCorner(DestroyBtn, 6)
-	addButtonFX(DestroyBtn, Color3.fromRGB(220, 60, 75), Color3.fromRGB(185, 45, 58), "Error")
+	DestroyBtn.Text = "Đóng hoàn toàn MinhDuc Hub"
+	addCorner(DestroyBtn, 8)
+	addButtonFX(DestroyBtn, Color3.fromRGB(220, 62, 78), Color3.fromRGB(186, 46, 62), "Error")
 
-	local EspHighlights = Runtime.activeEsp
-	local function clearAllEsp()
-		for model, hl in pairs(EspHighlights) do
-			if hl and hl.Parent then pcall(function() hl:Destroy() end) end
-			EspHighlights[model] = nil
-		end
-	end
-
-	local function shutdownHub()
-		if not Runtime.alive and not HubAlive then return end
-		Runtime.alive = false
-		HubAlive = false
-		State.isHoldingUp = false
-		State.isHoldingDown = false
-		isResizingGlobal = false
-		if Runtime.dexCleanup then pcall(Runtime.dexCleanup) end
-		if StopCameraView then pcall(StopCameraView) end
+	DestroyBtn.Activated:Connect(function()
+		if StopCameraView then StopCameraView() end
 		if triggerOldFreecam then pcall(function() triggerOldFreecam(false) end) end
-		if floatPart then pcall(function() floatPart:Destroy() end) floatPart = nil end
-		for k, p in pairs(Runtime.tempParts) do
-			if p then pcall(function() p:Destroy() end) end
-			Runtime.tempParts[k] = nil
-		end
-		Runtime.disconnectAll()
+		if floatPart then floatPart:Destroy() floatPart = nil end
 		pcall(function() MusicSound:Stop() end)
-		pcall(function() applyFullbright(false) end)
-		clearAllEsp()
-		pcall(function() if NotifyGui then NotifyGui:Destroy() end end)
-		pcall(function() if FloatExternalGui then FloatExternalGui:Destroy() end end)
-		pcall(function() if SoundContainer then SoundContainer:Destroy() end end)
-		pcall(function() if PassGui then PassGui:Destroy() end end)
-		pcall(function() if Runtime.loadingGui then Runtime.loadingGui:Destroy() end end)
-		pcall(function() if ScreenGui then ScreenGui:Destroy() end end)
-		Runtime.destroyGuis()
-		-- Chỉ xóa hook cleanup nếu vẫn là phiên hiện tại (tránh bản cũ xóa nhầm hook của bản mới)
-		if Runtime.env and Runtime.env.MinhDucHub_RunId == Runtime.token then
-			Runtime.env.MinhDucHub_Cleanup = nil
+		Runtime.HubAlive = false
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj.Name == "EspHl" and obj:IsA("Highlight") then obj:Destroy() end
 		end
-		if _G and _G.MinhDucHub_RunId == Runtime.token then
-			_G.MinhDucHub_Cleanup = nil
-		end
-	end
-	if Runtime.isCurrent() then
-		if Runtime.env then Runtime.env.MinhDucHub_Cleanup = shutdownHub end
-		if _G then _G.MinhDucHub_Cleanup = shutdownHub end
-	end
-
-	DestroyBtn.Activated:Connect(shutdownHub)
-
-	-- Xuất hàm dọn ESP cho vòng lặp phía dưới
-	FileIO.clearEsp = clearAllEsp
-	FileIO.espMap = EspHighlights
+		NotifyGui:Destroy()
+		FloatExternalGui:Destroy()
+		SoundContainer:Destroy()
+		ScreenGui:Destroy()
+	end)
 end
 
 -- ==========================================
--- HÀM KHÔI PHỤC TÍNH NĂNG ĐÃ LƯU
--- ==========================================
-local function syncSwitchesFromState()
-	for key, sw in pairs(SwitchRegistry) do
-		if sw and sw.SetState then
-			sw.SetState(State[key] == true, false)
-		end
-	end
-end
-
-local function applyRestoredFeatures()
-	local char = LocalPlayer.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-
-	-- An toàn: không tự kích hoạt Freecam khi mới vào lại vì sẽ neo cứng nhân vật (tránh hiểu nhầm bị đơ)
-	local skippedFreecam = false
-	if State.isFreecam then
-		State.isFreecam = false
-		skippedFreecam = true
-	end
-
-	-- Đồng bộ trực tiếp trạng thái hiển thị của toàn bộ công tắc với State
-	syncSwitchesFromState()
-
-	if State.speedActive and hum then
-		hum.WalkSpeed = State.SpeedVal
-	end
-	if State.jumpActive and hum then
-		hum.UseJumpPower = true
-		hum.JumpPower = State.JumpVal
-	end
-	if State.fovActive and Workspace.CurrentCamera then
-		Workspace.CurrentCamera.FieldOfView = State.FovVal
-	end
-	if State.fullbrightEnabled then
-		pcall(applyFullbright, true)
-	end
-	if State.floatEnabled then
-		if hrp then State.currentFloatHeight = hrp.Position.Y - 3.4 end
-		FloatExternalGui.Enabled = true
-	end
-	updateActiveCountUI()
-	updateSaveUI()
-	if skippedFreecam then
-		createNotification("Freecam tạm tắt khi vào lại để tránh khóa nhân vật.", "info")
-	end
-end
-
--- ==========================================
--- LOGIN & MỞ DASHBOARD
+-- LOGIN & MỞ DASHBOARD (KHÔI PHỤC ĐẦY ĐỦ CÔNG TẮC)
 -- ==========================================
 do
+	local basePassPos = PassFrame.Position
+	local function shakeLogin()
+		task.spawn(function()
+			for _, offset in ipairs({-8, 8, -5, 5, -2, 0}) do
+				if not PassFrame or not PassFrame.Parent then return end
+				PassFrame.Position = UDim2.new(basePassPos.X.Scale, basePassPos.X.Offset + offset, basePassPos.Y.Scale, basePassPos.Y.Offset)
+				task.wait(0.03)
+			end
+		end)
+	end
+
 	local function tryLogin()
 		local rawPass = PassFrame:GetAttribute("RealPass")
 		if rawPass == nil or rawPass == "" then rawPass = PassInput.Text end
-		if isPasswordValid(rawPass) then
+		local trimmedPass = string.match(rawPass or "", "^%s*(.-)%s*$")
+		if trimmedPass == "MINHDUCHUB" then
 			playSound("Success", 0.35, 1.1)
 			PassFrame.Visible = false
 			DeviceFrame.Visible = true
-			popInFrame(DeviceFrame, 0.92)
 		else
 			playSound("Error", 0.35, 0.9)
 			PassInput.Text = ""
 			PassFrame:SetAttribute("RealPass", "")
-			PassInput.PlaceholderText = "Cần chứa từ MINHDUCHUB!"
+			PassInput.PlaceholderText = "Mật khẩu sai! Thử lại..."
 			PassStroke.Color = Theme.Danger
-			task.delay(0.8, function()
+			shakeLogin()
+			task.delay(0.85, function()
 				if PassStroke and PassStroke.Parent then PassStroke.Color = Theme.Accent end
 			end)
 		end
@@ -3235,7 +2764,6 @@ do
 	PassInput.FocusLost:Connect(function(enterPressed) if enterPressed then tryLogin() end end)
 
 	local function initDashboard(defaultW, defaultH)
-		if not Runtime.isCurrent() then return end
 		if PassGui then PassGui:Destroy() end
 		local cam = Workspace.CurrentCamera
 		local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
@@ -3253,35 +2781,30 @@ do
 
 		ScreenGui.Enabled = true
 		MainFrame.Visible = true
-		popInFrame(MainFrame, 0.93)
-		applyRestoredFeatures()
 
-		if Runtime.cleanedCount > 0 or Runtime.hadPrevCleanup then
-			createNotification("Đã xóa bản cũ • Chỉ giữ lại 1 bản duy nhất!", "info")
-		end
+		-- Áp dụng toàn bộ công tắc đã lưu ngay khi mở dashboard
+		local restored = applyAllSavedToggles()
 		if LoadedFromSave then
-			local n = countActiveFeatures()
-			createNotification("Đã khôi phục " .. n .. " công tắc & cài đặt đã lưu!")
+			createNotification("Đã khôi phục cài đặt & " .. restored .. " công tắc đã lưu!")
 		else
-			createNotification("MINHDUC HUB V3.6 sẵn sàng! (RightShift ẩn/hiện)")
+			createNotification("MINHDUC HUB V3.4 sẵn sàng! (RightShift ẩn/hiện)")
 		end
 	end
 
-	PcBtn.Activated:Connect(function() initDashboard(520, 344) end)
-	MobileBtn.Activated:Connect(function() initDashboard(360, 256) end)
+	PcBtn.Activated:Connect(function() initDashboard(540, 350) end)
+	MobileBtn.Activated:Connect(function() initDashboard(360, 260) end)
 end
 
 -- ==========================================
 -- PHÍM TẮT ẨN / HIỆN HUB (RIGHT SHIFT)
 -- ==========================================
-Runtime.trackConn(UserInputService.InputBegan:Connect(function(input, gp)
-	if gp or not Runtime.isCurrent() or not ScreenGui.Enabled then return end
+UserInputService.InputBegan:Connect(function(input, gp)
+	if gp or not Runtime.HubAlive or not ScreenGui.Enabled then return end
 	if input.KeyCode == Enum.KeyCode.RightShift then
 		playSound("Click", 0.25, MainFrame.Visible and 0.9 or 1.15)
 		MainFrame.Visible = not MainFrame.Visible
-		if MainFrame.Visible then popInFrame(MainFrame, 0.95) end
 	end
-end))
+end)
 
 -- ==========================================
 -- VÒNG LẶP CORE & TỐI ƯU HIỆU NĂNG
@@ -3290,80 +2813,58 @@ do
 	local freecamPart, freecamCFrame = nil, CFrame.new()
 
 	triggerOldFreecam = function(state)
-		local char, hum, hrp = Runtime.refreshChar()
+		local char = LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
 		if state and hrp then
 			freecamCFrame = hrp.CFrame
-			if not freecamPart or not freecamPart.Parent then
+			if not freecamPart then
 				freecamPart = Instance.new("Part")
 				freecamPart.Size = Vector3.new(1, 1, 1)
 				freecamPart.Transparency = 1
 				freecamPart.Anchored = true
 				freecamPart.CanCollide = false
 				freecamPart.Parent = Workspace
-				Runtime.trackPart(freecamPart)
 			end
 			freecamPart.CFrame = freecamCFrame
-			if Workspace.CurrentCamera then Workspace.CurrentCamera.CameraSubject = freecamPart end
+			Workspace.CurrentCamera.CameraSubject = freecamPart
 			hrp.Anchored = true
 		else
 			if hrp then hrp.Anchored = false end
-			if hum and Workspace.CurrentCamera then Workspace.CurrentCamera.CameraSubject = hum end
-			if freecamPart then
-				Runtime.tempParts[freecamPart] = nil
-				pcall(function() freecamPart:Destroy() end)
-				freecamPart = nil
-			end
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hum then Workspace.CurrentCamera.CameraSubject = hum end
+			if freecamPart then freecamPart:Destroy() freecamPart = nil end
 		end
 	end
 
 	local lastUpdate = tick()
 	local frameCount = 0
-	Runtime.trackConn(RunService.RenderStepped:Connect(function(dt)
-		if not Runtime.isCurrent() then return end
-
-		-- Chỉ đo & vẽ FPS/Online/Ping khi HUB đang mở (giảm tải Delta)
-		if MainFrame.Visible then
-			frameCount += 1
-			local now = tick()
-			if now - lastUpdate >= 1 then
-				FpsLabel.Text = "FPS: " .. math.floor(frameCount / math.max(now - lastUpdate, 0.001))
-				PlayersLabel.Text = "Online: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers
-				local okPing, pingStr = pcall(function()
-					return math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue())
-				end)
-				PingLabel.Text = "Ping: " .. (okPing and (pingStr .. " ms") or "-- ms")
-				frameCount = 0
-				lastUpdate = now
-			end
-		else
+	RunService.RenderStepped:Connect(function()
+		if not Runtime.HubAlive then return end
+		frameCount += 1
+		local now = tick()
+		if now - lastUpdate >= 1 then
+			FpsLabel.Text = "FPS: " .. math.floor(frameCount / (now - lastUpdate))
+			PlayersLabel.Text = "Online: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers
+			local okPing, pingStr = pcall(function()
+				return math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue())
+			end)
+			PingLabel.Text = "Ping: " .. (okPing and (pingStr .. " ms") or "-- ms")
 			frameCount = 0
-			lastUpdate = tick()
+			lastUpdate = now
 		end
 
-		-- Dùng cache nhân vật thay vì FindFirstChild mỗi frame
 		local char = LocalPlayer.Character
-		if char ~= Runtime.char or not Runtime.hum or not Runtime.hum.Parent then
-			Runtime.refreshChar(char)
-		end
-		local hum = Runtime.hum
-
-		-- Dirty-check: chỉ ghi thuộc tính khi khác giá trị hiện tại
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		if hum and not State.isFreecam then
-			if State.speedActive and hum.WalkSpeed ~= State.SpeedVal then
-				hum.WalkSpeed = State.SpeedVal
-			end
-			if State.jumpActive then
-				if not hum.UseJumpPower then hum.UseJumpPower = true end
-				if hum.JumpPower ~= State.JumpVal then hum.JumpPower = State.JumpVal end
-			end
+			if State.speedActive then hum.WalkSpeed = State.SpeedVal end
+			if State.jumpActive then hum.UseJumpPower = true; hum.JumpPower = State.JumpVal end
 		end
-		local cam = Workspace.CurrentCamera
-		if State.fovActive and cam and cam.FieldOfView ~= State.FovVal then
-			cam.FieldOfView = State.FovVal
+		if State.fovActive and Workspace.CurrentCamera then
+			Workspace.CurrentCamera.FieldOfView = State.FovVal
 		end
 
-		if State.isFreecam and freecamPart and cam then
-			local camCF = cam.CFrame
+		if State.isFreecam and freecamPart then
+			local camCF = Workspace.CurrentCamera.CFrame
 			local move = Vector3.zero
 			if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += camCF.LookVector end
 			if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= camCF.LookVector end
@@ -3376,58 +2877,48 @@ do
 				move = (camCF.LookVector * -localDir.Z) + (camCF.RightVector * localDir.X)
 			end
 			if move.Magnitude > 0 then
-				local stepDt = math.min(dt or 0.016, 0.05)
-				freecamCFrame += move.Unit * (State.FreecamSpeedVal * stepDt)
-				freecamPart.CFrame = freecamCFrame
+				freecamCFrame += move.Unit * (State.FreecamSpeedVal * 0.016)
 			end
+			freecamPart.CFrame = freecamCFrame
 		end
-	end))
+	end)
 end
 
--- Float Up/Down với nhịp ngủ thích ứng (nhẹ CPU khi rảnh)
 task.spawn(function()
-	while Runtime.isCurrent() do
+	while Runtime.HubAlive do
+		task.wait(0.03)
 		if State.floatEnabled then
 			if State.isHoldingUp then
 				State.currentFloatHeight += State.floatMoveSpeed
-				local hrp = Runtime.hrp
-				if (not hrp or not hrp.Parent) then _, _, hrp = Runtime.refreshChar() end
+				local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 				if hrp then hrp.CFrame += Vector3.new(0, State.floatMoveSpeed, 0) end
-				task.wait(0.03)
 			elseif State.isHoldingDown then
 				State.currentFloatHeight -= State.floatMoveSpeed
-				task.wait(0.03)
-			else
-				task.wait(0.1)
 			end
-		else
-			task.wait(0.25)
 		end
 	end
 end)
 
-Runtime.trackConn(UserInputService.JumpRequest:Connect(function()
-	if not Runtime.isCurrent() or not State.infJumpEnabled then return end
-	local hum = Runtime.hum
-	if not hum or not hum.Parent then _, hum = Runtime.refreshChar() end
+UserInputService.JumpRequest:Connect(function()
+	if not Runtime.HubAlive or not State.infJumpEnabled then return end
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 	if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
-end))
+end)
 
-Runtime.trackConn(LocalPlayer.Idled:Connect(function()
-	if Runtime.isCurrent() and State.antiAfkEnabled then
+LocalPlayer.Idled:Connect(function()
+	if Runtime.HubAlive and State.antiAfkEnabled then
 		pcall(function()
 			VirtualUser:CaptureController()
 			VirtualUser:ClickButton2(Vector2.new())
 		end)
 	end
-end))
+end)
 
 task.spawn(function()
-	while Runtime.isCurrent() do
-		task.wait(0.9)
-		if State.autoStandEnabled and not State.isFreecam then
-			local hum = Runtime.hum
-			if not hum or not hum.Parent then _, hum = Runtime.refreshChar() end
+	while Runtime.HubAlive do
+		task.wait(0.8)
+		if State.autoStandEnabled and not State.isFreecam and LocalPlayer.Character then
+			local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 			if hum and (hum.PlatformStand or hum.Sit or hum:GetState() == Enum.HumanoidStateType.Ragdoll) then
 				hum:ChangeState(Enum.HumanoidStateType.GettingUp)
 				hum.PlatformStand = false
@@ -3437,192 +2928,101 @@ task.spawn(function()
 	end
 end)
 
--- Cache BasePart của nhân vật + dirty-check CanCollide để Noclip cực nhẹ trên Delta
-do
-	local cachedParts = {}
-	local descConn = nil
-	local function cacheChar(char)
-		if descConn then descConn:Disconnect() descConn = nil end
-		table.clear(cachedParts)
-		Runtime.refreshChar(char)
-		if not char then return end
-		for _, obj in ipairs(char:GetDescendants()) do
-			if obj:IsA("BasePart") then table.insert(cachedParts, obj) end
+RunService.Stepped:Connect(function()
+	if Runtime.HubAlive and State.noclipEnabled and not State.isFreecam and LocalPlayer.Character then
+		for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
+			if part:IsA("BasePart") then part.CanCollide = false end
 		end
-		descConn = Runtime.trackConn(char.DescendantAdded:Connect(function(obj)
-			if Runtime.isCurrent() and obj:IsA("BasePart") then
-				table.insert(cachedParts, obj)
-			end
-		end))
 	end
-	if LocalPlayer.Character then cacheChar(LocalPlayer.Character) end
-	Runtime.trackConn(LocalPlayer.CharacterAdded:Connect(cacheChar))
+end)
 
-	Runtime.trackConn(RunService.Stepped:Connect(function()
-		if Runtime.isCurrent() and State.noclipEnabled and not State.isFreecam and #cachedParts > 0 then
-			for i = #cachedParts, 1, -1 do
-				local part = cachedParts[i]
-				if part and part.Parent then
-					if part.CanCollide then part.CanCollide = false end
-				else
-					table.remove(cachedParts, i)
-				end
-			end
+RunService.Heartbeat:Connect(function()
+	if not Runtime.HubAlive then return end
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hrp or (hum and hum.Health <= 0) then
+		if floatPart then floatPart:Destroy() floatPart = nil end
+		return
+	end
+	if State.floatEnabled and not State.isFreecam then
+		if not floatPart or not floatPart.Parent then
+			floatPart = Instance.new("Part")
+			floatPart.Size = Vector3.new(5, 0.5, 5)
+			floatPart.Transparency = 1
+			floatPart.Anchored = true
+			floatPart.CanCollide = true
+			floatPart.Parent = Workspace
+			State.currentFloatHeight = hrp.Position.Y - 3.4
 		end
-	end))
-end
-
--- Float Heartbeat có dirty-check CFrame (không ghi lại khi đứng yên)
-do
-	local lastFX, lastFY, lastFZ = math.huge, math.huge, math.huge
-	Runtime.trackConn(RunService.Heartbeat:Connect(function()
-		if not Runtime.isCurrent() then return end
-		local char = LocalPlayer.Character
-		if char ~= Runtime.char or not Runtime.hrp or not Runtime.hrp.Parent then
-			Runtime.refreshChar(char)
-		end
-		local hrp, hum = Runtime.hrp, Runtime.hum
-		if not hrp or (hum and hum.Health <= 0) then
-			if floatPart then
-				Runtime.tempParts[floatPart] = nil
-				pcall(function() floatPart:Destroy() end)
-				floatPart = nil
-				lastFX = math.huge
-			end
-			return
-		end
-		if State.floatEnabled and not State.isFreecam then
-			if not floatPart or not floatPart.Parent then
-				floatPart = Instance.new("Part")
-				floatPart.Size = Vector3.new(5, 0.5, 5)
-				floatPart.Transparency = 1
-				floatPart.Anchored = true
-				floatPart.CanCollide = true
-				floatPart.Parent = Workspace
-				Runtime.trackPart(floatPart)
-				State.currentFloatHeight = hrp.Position.Y - 3.4
-				lastFX = math.huge
-			end
-			local px, py, pz = hrp.Position.X, State.currentFloatHeight, hrp.Position.Z
-			local dx, dz = px - lastFX, pz - lastFZ
-			if (dx * dx + dz * dz > 0.0004) or math.abs(py - lastFY) > 0.02 then
-				lastFX, lastFY, lastFZ = px, py, pz
-				floatPart.CFrame = CFrame.new(px, py, pz)
-			end
-		elseif floatPart then
-			Runtime.tempParts[floatPart] = nil
-			pcall(function() floatPart:Destroy() end)
-			floatPart = nil
-			lastFX = math.huge
-		end
-	end))
-end
+		floatPart.CFrame = CFrame.new(hrp.Position.X, State.currentFloatHeight, hrp.Position.Z)
+	elseif floatPart then
+		floatPart:Destroy()
+		floatPart = nil
+	end
+end)
 
 do
 	local lastDeathPos = nil
-	local diedConn = nil
 	local function listenDeath(char)
-		if diedConn then diedConn:Disconnect() diedConn = nil end
 		local hum = char:WaitForChild("Humanoid", 5)
-		if hum and Runtime.isCurrent() then
-			diedConn = Runtime.trackConn(hum.Died:Connect(function()
-				if Runtime.isCurrent() and State.respawnEnabled then
-					local hrp = char:FindFirstChild("HumanoidRootPart")
-					if hrp then lastDeathPos = hrp.CFrame end
+		if hum then
+			hum.Died:Connect(function()
+				if State.respawnEnabled and char:FindFirstChild("HumanoidRootPart") then
+					lastDeathPos = char.HumanoidRootPart.CFrame
 				end
-			end))
+			end)
 		end
 	end
-	if LocalPlayer.Character then task.spawn(listenDeath, LocalPlayer.Character) end
-	Runtime.trackConn(LocalPlayer.CharacterAdded:Connect(function(char)
-		if not Runtime.isCurrent() then return end
-		Runtime.refreshChar(char)
-		task.spawn(listenDeath, char)
+	if LocalPlayer.Character then listenDeath(LocalPlayer.Character) end
+	LocalPlayer.CharacterAdded:Connect(function(char)
+		listenDeath(char)
 		local hum = char:WaitForChild("Humanoid", 5)
-		if not Runtime.isCurrent() then return end
 		if hum then
-			Runtime.hum = hum
 			if State.speedActive then hum.WalkSpeed = State.SpeedVal end
 			if State.jumpActive then hum.UseJumpPower = true; hum.JumpPower = State.JumpVal end
 		end
 		if State.respawnEnabled and lastDeathPos then
 			task.wait(0.45)
-			if not Runtime.isCurrent() then return end
 			local hrp = char:WaitForChild("HumanoidRootPart", 5)
 			if hrp then
-				Runtime.hrp = hrp
 				hrp.CFrame = lastDeathPos
 				createNotification("Đã hồi sinh tại điểm chết!")
 			end
 		end
-	end))
+	end)
 end
 
--- ESP tối ưu O(1): KHÔNG gọi Workspace:GetDescendants() khi tắt ESP
 task.spawn(function()
-	local espMap = FileIO.espMap or Runtime.activeEsp
-	local clearEsp = FileIO.clearEsp or function() end
-	local lastNpcScan = 0
-	local function setHighlight(model, isPlayer)
-		if espMap[model] and espMap[model].Parent then return end
-		local hl = model:FindFirstChild("EspHl")
-		if not hl then
-			hl = Instance.new("Highlight", model)
-			hl.Name = "EspHl"
-			hl.FillTransparency = 0.62
-			hl.OutlineTransparency = 0
-			hl.FillColor = isPlayer and Color3.fromRGB(0, 165, 255) or Color3.fromRGB(255, 160, 0)
-			hl.OutlineColor = hl.FillColor
-		end
-		espMap[model] = hl
-	end
-	while Runtime.isCurrent() do
-		if State.playerEspEnabled or State.espEnabled then
-			-- 1. Player ESP (rất nhẹ, chỉ lặp qua danh sách người chơi)
-			if State.playerEspEnabled then
-				for _, p in ipairs(Players:GetPlayers()) do
-					if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
-						setHighlight(p.Character, true)
-					end
-				end
-			end
-			-- 2. NPC ESP (giãn nhịp mỗi 2s, quét Workspace & thư mục quái phổ biến)
-			if State.espEnabled and (tick() - lastNpcScan >= 2.0) then
-				lastNpcScan = tick()
-				local containers = {Workspace}
-				local folderNames = {"Enemies", "NPCs", "Mobs", "Bots", "Entities", "Characters", "Monsters"}
-				for _, fn in ipairs(folderNames) do
-					local f = Workspace:FindFirstChild(fn)
-					if f then table.insert(containers, f) end
-				end
-				local scanned = 0
-				for _, container in ipairs(containers) do
-					for _, obj in ipairs(container:GetChildren()) do
-						if not Runtime.isCurrent() then return end
-						scanned += 1
-						if obj:IsA("Model") and obj ~= LocalPlayer.Character and obj:FindFirstChildOfClass("Humanoid") and obj:FindFirstChild("HumanoidRootPart") then
-							if not Players:GetPlayerFromCharacter(obj) then
-								setHighlight(obj, false)
-							end
+	while Runtime.HubAlive do
+		if State.espEnabled or State.playerEspEnabled then
+			for _, obj in ipairs(Workspace:GetDescendants()) do
+				if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") and obj ~= LocalPlayer.Character then
+					local isPlayer = Players:GetPlayerFromCharacter(obj) ~= nil
+					local shouldShow = (State.espEnabled and not isPlayer) or (State.playerEspEnabled and isPlayer)
+					local hl = obj:FindFirstChild("EspHl")
+					if shouldShow and obj:FindFirstChild("HumanoidRootPart") then
+						if not hl then
+							hl = Instance.new("Highlight", obj)
+							hl.Name = "EspHl"
+							hl.FillTransparency = 0.62
+							hl.OutlineTransparency = 0
+							hl.FillColor = isPlayer and Color3.fromRGB(0, 165, 255) or Color3.fromRGB(255, 160, 0)
+							hl.OutlineColor = hl.FillColor
 						end
-						if scanned % 40 == 0 then task.wait() end
+					elseif hl then
+						hl:Destroy()
 					end
 				end
 			end
-			-- Dọn những model đã biến mất hoặc vừa bị tắt loại ESP tương ứng
-			for model, hl in pairs(espMap) do
-				local isPlr = (Players:GetPlayerFromCharacter(model) ~= nil)
-				local keep = model and model.Parent and ((isPlr and State.playerEspEnabled) or (not isPlr and State.espEnabled))
-				if not keep then
-					if hl and hl.Parent then pcall(function() hl:Destroy() end) end
-					espMap[model] = nil
+		else
+			for _, obj in ipairs(Workspace:GetDescendants()) do
+				if obj.Name == "EspHl" and obj:IsA("Highlight") then
+					obj:Destroy()
 				end
 			end
-			task.wait(0.9)
-		else
-			clearEsp()
-			task.wait(1.2)
 		end
+		task.wait(0.5)
 	end
 end)
 
@@ -3632,30 +3032,26 @@ end)
 do
 	local function makeDraggable(dragHandle, targetFrame, onClickOnly, isMainDrag)
 		local dragging, moved, dragStart, startPos = false, false, nil, nil
-		Runtime.trackConn(dragHandle.InputBegan:Connect(function(input)
-			if not Runtime.isCurrent() then return end
-			if isMainDrag and isResizingGlobal then return end
+		dragHandle.InputBegan:Connect(function(input)
+			if isMainDrag and Runtime.IsResizing then return end
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				dragging = true; moved = false
 				dragStart = input.Position
 				startPos = targetFrame.Position
 			end
-		end))
-		Runtime.trackConn(UserInputService.InputChanged:Connect(function(input)
-			if not Runtime.isCurrent() then return end
-			if isMainDrag and isResizingGlobal then
+		end)
+		UserInputService.InputChanged:Connect(function(input)
+			if isMainDrag and Runtime.IsResizing then
 				dragging = false
 				return
 			end
 			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 				local delta = input.Position - dragStart
-				if not moved and delta.Magnitude <= 5 then return end
-				moved = true
+				if delta.Magnitude > 5 then moved = true end
 				targetFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 			end
-		end))
-		Runtime.trackConn(UserInputService.InputEnded:Connect(function(input)
-			if not Runtime.isCurrent() then return end
+		end)
+		UserInputService.InputEnded:Connect(function(input)
 			if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
 				dragging = false
 				if moved and isMainDrag then
@@ -3666,13 +3062,7 @@ do
 					onClickOnly()
 				end
 			end
-		end))
-		Runtime.trackConn(UserInputService.WindowFocusReleased:Connect(function()
-			dragging = false
-			isResizingGlobal = false
-			State.isHoldingUp = false
-			State.isHoldingDown = false
-		end))
+		end)
 	end
 
 	makeDraggable(SideBar, MainFrame, nil, true)
@@ -3682,16 +3072,14 @@ do
 		if ScreenGui.Enabled then
 			playSound("Click", 0.3, MainFrame.Visible and 0.9 or 1.15)
 			MainFrame.Visible = not MainFrame.Visible
-			if MainFrame.Visible then popInFrame(MainFrame, 0.95) end
 		end
 	end, false)
 
 	local activeResizeHandle = nil
 	local startMousePos, startAbsPos, startAbsSize
-	local lastRW, lastRH, lastRX = 0, 0, 0
 	local resizeHandles = {
-		BottomRight = {Pos = UDim2.new(1, -2, 1, -2), Anchor = Vector2.new(1, 1), FaceX = 1, FaceY = 1, Text = "◢"},
-		BottomLeft = {Pos = UDim2.new(0, 2, 1, -2), Anchor = Vector2.new(0, 1), FaceX = -1, FaceY = 1, Text = "◣"},
+		BottomRight = {Pos = UDim2.new(1, -3, 1, -3), Anchor = Vector2.new(1, 1), FaceX = 1, FaceY = 1, Text = "◢"},
+		BottomLeft = {Pos = UDim2.new(0, 3, 1, -3), Anchor = Vector2.new(0, 1), FaceX = -1, FaceY = 1, Text = "◣"},
 	}
 	for name, info in pairs(resizeHandles) do
 		local handle = Instance.new("TextButton", MainFrame)
@@ -3704,57 +3092,50 @@ do
 		handle.Text = info.Text
 		handle.TextColor3 = Theme.Accent
 		handle.Font = Enum.Font.GothamBold
-		handle.TextSize = 13
+		handle.TextSize = 12
 		handle.AutoButtonColor = false
 		handle.ZIndex = 60
 		addCorner(handle, 6)
-		addStroke(handle, 1, true, nil, 0.3)
+		addStroke(handle, 1, true, Theme.BorderSubtle, 0.35, true)
 		registerAccent(handle, "TextColor3")
 
-		Runtime.trackConn(handle.MouseEnter:Connect(function()
+		handle.MouseEnter:Connect(function()
 			TweenService:Create(handle, TweenInfo.new(0.12), {BackgroundTransparency = 0, BackgroundColor3 = Theme.CardHover}):Play()
-		end))
-		Runtime.trackConn(handle.MouseLeave:Connect(function()
-			if not isResizingGlobal then
+		end)
+		handle.MouseLeave:Connect(function()
+			if not Runtime.IsResizing then
 				TweenService:Create(handle, TweenInfo.new(0.12), {BackgroundTransparency = 0.25, BackgroundColor3 = Theme.Card}):Play()
 			end
-		end))
-		Runtime.trackConn(handle.InputBegan:Connect(function(input)
-			if not Runtime.isCurrent() then return end
+		end)
+		handle.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 				activeResizeHandle = info
-				isResizingGlobal = true
+				Runtime.IsResizing = true
 				startMousePos = input.Position
 				startAbsPos = MainFrame.AbsolutePosition
 				startAbsSize = MainFrame.AbsoluteSize
-				lastRW, lastRH, lastRX = startAbsSize.X, startAbsSize.Y, startAbsPos.X
 				MainFrame.Position = UDim2.new(0, startAbsPos.X, 0, startAbsPos.Y)
 				MainFrame.Size = UDim2.new(0, startAbsSize.X, 0, startAbsSize.Y)
 				playSound("Click", 0.2, 1.1)
 			end
-		end))
+		end)
 	end
 
-	Runtime.trackConn(UserInputService.InputChanged:Connect(function(input)
-		if not Runtime.isCurrent() then return end
-		if isResizingGlobal and activeResizeHandle and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+	UserInputService.InputChanged:Connect(function(input)
+		if Runtime.IsResizing and activeResizeHandle and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - startMousePos
-			local newW = math.clamp(math.floor(startAbsSize.X + delta.X * activeResizeHandle.FaceX), 300, 860)
-			local newH = math.clamp(math.floor(startAbsSize.Y + delta.Y * activeResizeHandle.FaceY), 210, 640)
+			local newW = math.clamp(startAbsSize.X + delta.X * activeResizeHandle.FaceX, 300, 860)
+			local newH = math.clamp(startAbsSize.Y + delta.Y * activeResizeHandle.FaceY, 210, 640)
 			local posX = startAbsPos.X
 			if activeResizeHandle.FaceX == -1 then posX = startAbsPos.X + (startAbsSize.X - newW) end
-			if newW ~= lastRW or newH ~= lastRH or posX ~= lastRX then
-				lastRW, lastRH, lastRX = newW, newH, posX
-				MainFrame.Position = UDim2.new(0, posX, 0, startAbsPos.Y)
-				MainFrame.Size = UDim2.new(0, newW, 0, newH)
-			end
+			MainFrame.Position = UDim2.new(0, posX, 0, startAbsPos.Y)
+			MainFrame.Size = UDim2.new(0, newW, 0, newH)
 		end
-	end))
+	end)
 
-	Runtime.trackConn(UserInputService.InputEnded:Connect(function(input)
-		if not Runtime.isCurrent() then return end
-		if isResizingGlobal and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-			isResizingGlobal = false
+	UserInputService.InputEnded:Connect(function(input)
+		if Runtime.IsResizing and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+			Runtime.IsResizing = false
 			activeResizeHandle = nil
 			SaveData.WinW = math.floor(MainFrame.AbsoluteSize.X)
 			SaveData.WinH = math.floor(MainFrame.AbsoluteSize.Y)
@@ -3762,5 +3143,5 @@ do
 			SaveData.WinY = math.floor(MainFrame.AbsolutePosition.Y)
 			writeSaveFile()
 		end
-	end))
+	end)
 end
